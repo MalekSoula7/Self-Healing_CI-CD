@@ -29,7 +29,8 @@ export const CLAIMS = {
   actor: `${APP_SLUG}[bot]`,
   run_id: String(RUN_ID),
   run_attempt: "1",
-  sub: "repo:acme/app:ref:refs/heads/main",
+  environment: "pipeheal",
+  sub: "repo:acme/app:environment:pipeheal",
 };
 
 export interface SignOptions {

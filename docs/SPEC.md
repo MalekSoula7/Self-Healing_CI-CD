@@ -170,7 +170,7 @@ A passing validation queues `publish` on the `submissions` queue.
    - the repository has no command for the failing check.
 
    The failing check comes from the category: lint, typecheck, test and build map to themselves, compile to typecheck (or build when there is no typecheck command), and dependency to install.
-3. **`HEAL_DISPATCH`** (worker env, default false) must be `true` for any healer run to start. The diagnosis above is recorded either way. Off until D20 is built (P4.8 review H1).
+3. **`HEAL_DISPATCH`** (worker env, default false) must be `true` for any healer run to start. The diagnosis above is recorded either way. Off by default (P4.8 review H1); the healer job must run in the `pipeheal` environment (D20, §5.3).
 4. **Claims** (`attempts.claimDispatch`, one serializable transaction). The failure must still be TRIAGED, the org ACTIVE, the repository enabled and installed, and no re-run of ours pending. The caps (D18) come next:
    - no attempt in flight for the repository: dispatched within the 15-minute dispatch timeout, or with a session that hasn't expired. A crashed dispatch or an expired session can't hold a repository for good;
    - the failure under `maxAttemptsPerFailure`;
@@ -307,6 +307,7 @@ concurrency:
 jobs:
   heal:
     runs-on: ubuntu-latest
+    environment: pipeheal   # required: the gateway refuses a session without it (D20)
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5   # verify current major version when implementing (v6 may be current)
@@ -315,6 +316,7 @@ jobs:
           fetch-depth: 50
           persist-credentials: false   # no token left in .git/config for code under test to read
       # Customers add the same toolchain and service setup as their CI here (setup-node, setup-python, services...).
+      # Turn their caching off: this job runs code under test.
       # Not the dependency install: heal-action runs it after opening its session (see "The runner is not a sandbox").
       - uses: pipeheal/heal-action@v1   # until published: MalekSoula7/Self-Healing_CI-CD/packages/heal-action@<sha> (D19)
         with:
@@ -327,6 +329,9 @@ Rules:
 - Onboarding pre-fills this YAML with setup steps detected from the repo (package.json / lockfile, pyproject / requirements) and offers a "Verify setup" button that dispatches a no-op dry run.
 - If the workflow file is missing, the failure goes to `NEEDS_SETUP` and the dashboard shows the fix.
 - Customers must not give the healer workflow any secrets. Onboarding and docs say so explicitly.
+- **Environment (D20).** The healer job names `environment: pipeheal`. Its OIDC tokens then carry `sub = repo:<owner>/<repo>:environment:pipeheal` instead of the default branch's, so a cloud trust policy written for the default branch doesn't match them. Onboarding tells customers that no trust policy may accept the healer's claims, and that the environment takes no secrets. GitHub creates the environment when the first run names it.
+- **Not covered by D20:** code under test can still write the default branch's Actions cache with the job's runtime token. Setup steps without caching only keep our own steps from saving to it.
+- **To verify in P5.7:** private repositories on free plans can't configure environments, and GitHub's docs don't say whether a job naming one still runs there with the claim.
 
 **The runner is not a sandbox.** There is no shell tool, but `run_check` executes code the model wrote, and code under test runs as the same user in the same job. So:
 - heal-action exchanges the OIDC token for a session **before** running any customer code (install scripts included), and the gateway rejects a second exchange for the same attempt.
@@ -339,6 +344,7 @@ The heal action requests an OIDC token with audience `pipeheal` and calls `POST 
 - the RS256 signature against GitHub's Actions JWKS; `iss` exactly `https://token.actions.githubusercontent.com`, `aud`, expiry, and a token at most 15 minutes old. Enterprise custom issuers aren't supported;
 - `repository_id` and `repository_owner_id`: the attempt is looked up only through them, so a runner of one repository can't reach another's attempts;
 - `event_name == workflow_dispatch`, `ref` is the default branch, `workflow_ref` points at `.github/workflows/pipeheal.yml` on the default branch, and `job_workflow_ref` equals it (the token's job isn't a reusable workflow from elsewhere);
+- `environment` is `pipeheal`, in any case (D20);
 - `actor` is the App's bot account, `<GITHUB_APP_SLUG>[bot]` (only our dispatches can open a session);
 - `run_id` equals the healer run recorded for the attempt, and `run_attempt` is 1 (D16). The dispatcher records the run that `workflow_dispatch` with `return_run_details` returned (`attempts.recordDispatch`); until it does, no session opens. The run ID is what ties a token to this attempt rather than to another healer run in the same repository;
 - the `HealAttempt` is `DISPATCHED`, within the 15-minute dispatch timeout, and has no session yet. The org must be active and the repository enabled; these are re-checked in the same atomic update that opens the session.
@@ -822,7 +828,8 @@ Raised in the 2026-09-27 alignment, to decide in the phase named:
   - **The validation policy** is the current effective policy. Record which version was used.
   - **A baseline with no reports.** When `junitGlob` is set but the baseline has no reports, it is only a draft. Consider refusing, or requiring at least one failing test when the failing check is `test` (M3 option).
 - **From P4.8 and the end-of-Phase-4 security review:**
-  - **D20 is now urgent (H1).** With `HEAL_DISPATCH=true`, every failing in-scope push runs branch code inside a default-branch job with no human involved. D20 is decided (2026-11-28): build it before turning this on for anything but a sandbox repository.
+  - **D20 (H1)** is built (2026-11-28). Verify it on the sandbox (P5.7) before turning `HEAL_DISPATCH` on, and for sandbox repositories only until its limits (§5.3) are accepted.
+  - **Healer setup check (P6.2).** "Verify setup" should read the healer file and report a missing `environment: pipeheal`; today only the session refusal shows it.
   - **Stale `defaultBranch` (M4).** After a rename, the dispatch and the OIDC `ref` check use the stored `defaultBranch`, so the old branch's `pipeheal.yml` could be dispatched and accepted. Fix it in one of two ways:
     - update `defaultBranch` from every `workflow_run` payload (together with `fullName`, P4.3b M2);
     - or read the repository right before the dispatch.
@@ -849,7 +856,7 @@ Raised in the 2026-09-27 alignment, to decide in the phase named:
   - `createLocalAttempt` lives in `apps/worker` (for its database test), so the production worker's code includes it, unreachable from any route. Move it to a dev-only entry if that matters (review I1).
   - Local orgs use fixed positive fake GitHub IDs (990000000001...). Only the dev database guard keeps them off a real database. A `kind` column or a reserved slug would let the webhook path refuse to upsert onto one (review L2).
 - **From P4.5 and its security review:**
-  - **D20 (decided 2026-11-28, not built yet):** the healer job runs code from `target_sha`, which may be a branch's, in a job on the default branch. That code can read heal-action's own environment through `/proc/$PPID/environ` (or with the runner's passwordless sudo), which the scrubbed child environment can't prevent. So it can mint OIDC tokens with `sub = repo:<o>/<r>:ref:refs/heads/<default>` for any audience, and use `ACTIONS_RUNTIME_TOKEN` to write the default-branch cache scope. The proposal:
+  - **D20 (built 2026-11-28, §5.3):** the healer job runs code from `target_sha`, which may be a branch's, in a job on the default branch. That code can read heal-action's own environment through `/proc/$PPID/environ` (or with the runner's passwordless sudo), which the scrubbed child environment can't prevent. So it can mint OIDC tokens with `sub = repo:<o>/<r>:ref:refs/heads/<default>` for any audience, and use `ACTIONS_RUNTIME_TOKEN` to write the default-branch cache scope. The proposal:
     - run the healer job in a GitHub environment (`environment: pipeheal`), so its `sub` names the environment and stops matching cloud trust policies written for the default branch;
     - have the gateway require the `environment` claim (§5.4);
     - generate setup steps with caching off;

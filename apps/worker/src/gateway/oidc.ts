@@ -12,6 +12,8 @@ export const GITHUB_OIDC_JWKS_URL = `${GITHUB_OIDC_ISSUER}/.well-known/jwks`;
 export const OIDC_AUDIENCE = "pipeheal";
 /** Fixed in v1 (SPEC §5.3). */
 export const HEALER_WORKFLOW_PATH = ".github/workflows/pipeheal.yml";
+/** The GitHub environment the healer job must run in (D20). Names aren't case sensitive. */
+export const HEALER_ENVIRONMENT = "pipeheal";
 /** Tolerated clock skew between GitHub and us. */
 const CLOCK_TOLERANCE_S = 30;
 /** GitHub's tokens live minutes; an older one (or one issued in the future) is refused. */
@@ -42,6 +44,8 @@ const claimsSchema = z.object({
   /** The workflow file of the job that asked for the token: a reusable workflow's, if any. */
   job_workflow_ref: z.string().max(2_000),
   actor: z.string().max(200),
+  /** Present when the token's job names a GitHub environment. */
+  environment: z.string().max(255).optional(),
   run_id: numericId,
   run_attempt: z
     .string()
@@ -115,6 +119,11 @@ export function sessionProblem(
   }
   // The token's job must be the healer's own, not a reusable workflow it calls from elsewhere.
   if (claims.job_workflow_ref !== claims.workflow_ref) return "not the healer's own job";
+  // D20: the job runs code under test. In its own environment its tokens' `sub` names the
+  // environment, not the default branch, which cloud trust policies are written for.
+  if (claims.environment?.toLowerCase() !== HEALER_ENVIRONMENT) {
+    return "not in the pipeheal environment";
+  }
   // Only the App's own dispatches can open a session.
   if (claims.actor.toLowerCase() !== `${context.appSlug}[bot]`.toLowerCase()) {
     return "not dispatched by the App";

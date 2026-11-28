@@ -33,6 +33,7 @@ describe("verifyOidcToken", () => {
         actor: `${APP_SLUG}[bot]`,
         run_id: RUN_ID,
         run_attempt: 1,
+        environment: "pipeheal",
       },
     });
   });
@@ -194,6 +195,18 @@ describe("sessionProblem", async () => {
       {},
       "not the healer's own job",
     ],
+    [
+      "a job outside the pipeheal environment (D20)",
+      { environment: undefined },
+      {},
+      "not in the pipeheal environment",
+    ],
+    [
+      "a job in another environment",
+      { environment: "production" },
+      {},
+      "not in the pipeheal environment",
+    ],
     ["another run of the healer", { run_id: 778n }, {}, "not the dispatched run"],
     [
       "an attempt whose dispatch run isn't recorded (D16)",
@@ -219,6 +232,12 @@ describe("sessionProblem", async () => {
     expect(
       sessionProblem({ ...claims, ...claimOverrides }, attemptFor(attemptOverrides), context),
     ).toBe(reason);
+  });
+
+  it("takes the environment's name in any case, as GitHub does", () => {
+    expect(
+      sessionProblem({ ...claims, environment: "PipeHeal" }, attemptFor(), context),
+    ).toBeNull();
   });
 
   it("refuses when no attempt matches the signed repository", () => {
