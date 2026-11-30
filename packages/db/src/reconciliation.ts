@@ -5,6 +5,7 @@
 import { auditTarget, writeAudit, type Actor } from "./audit";
 import type { Db } from "./client";
 import { NotFoundError } from "./errors";
+import type { Prisma } from "./generated/prisma/client";
 import type { AttemptStatus, FailureStatus } from "./generated/prisma/enums";
 import { idSchema } from "./inputs";
 import { endedFailureStatus } from "./ended";
@@ -26,6 +27,10 @@ export const RECONCILE_AFTER_MS = {
   outcomeEvery: minutes(6 * 60),
   /** And for this long after it was opened. */
   outcomeFor: minutes(30 * 24 * 60),
+  /** A failure still undiagnosed or undispatched: its job may be lost. */
+  diagnosis: minutes(15),
+  /** And for this long after it was detected. */
+  diagnosisFor: minutes(24 * 60),
 } as const;
 
 /**
@@ -54,6 +59,26 @@ export function reconciliation(db: Db) {
       const before = (ms: number) => new Date(now.getTime() - ms);
       const ids = { id: true, orgId: true, updatedAt: true } as const;
       const oldest = { orderBy: { updatedAt: "asc" }, take: limit } as const;
+      /** Recent failures of enabled repositories that `where` says nothing moved, newest first. */
+      const waiting = (where: Prisma.PipelineFailureWhereInput) =>
+        db.pipelineFailure.findMany({
+          where: {
+            ...where,
+            createdAt: { gte: before(RECONCILE_AFTER_MS.diagnosisFor) },
+            org: { status: "ACTIVE" },
+            repo: { enabled: true, removedFromInstallationAt: null },
+          },
+          select: { id: true, orgId: true, org: { select: { installationId: true } } },
+          orderBy: { createdAt: "desc" },
+          take: limit,
+        });
+      const stuck = await Promise.all([
+        waiting({
+          status: "DETECTED",
+          windowClosesAt: { lte: before(RECONCILE_AFTER_MS.diagnosis) },
+        }),
+        waiting({ status: "TRIAGED", updatedAt: { lte: before(RECONCILE_AFTER_MS.diagnosis) } }),
+      ]);
       const [expired, submissions, publishing, opened, unsettled, reruns, unclosed] =
         await Promise.all([
           db.healAttempt.findMany({
@@ -133,7 +158,16 @@ export function reconciliation(db: Db) {
         attemptId: row.id,
         since: row.updatedAt,
       });
+      const [untriaged, undispatched] = stuck.map((rows) =>
+        rows.map((row) => ({
+          orgId: row.orgId,
+          failureId: row.id,
+          installationId: row.org.installationId,
+        })),
+      );
       return {
+        untriaged: untriaged ?? [],
+        undispatched: undispatched ?? [],
         expired: expired.map(ref),
         submissions: submissions.map((row) => ({ ...ref(row), status: row.status })),
         publishing: publishing.map(ref),

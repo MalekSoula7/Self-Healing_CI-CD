@@ -148,6 +148,7 @@ async function main(): Promise<void> {
       githubApp,
       pacing,
       submissions: submissionsQueue,
+      jobs,
       logger,
       dispatchEnabled: env.HEAL_DISPATCH,
     });

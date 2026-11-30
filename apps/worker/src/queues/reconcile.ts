@@ -5,7 +5,8 @@
 // - an interrupted publish is finished from what GitHub has: its PR recorded, or the attempt failed;
 // - an open pull request is verified (a webhook may be missed), or after its timeout UNVERIFIED;
 // - a pull request without an outcome is read again every few hours, in case its event was lost;
-// - a failure left HEALING by an ended attempt, or waiting on a re-run that never reported, settles.
+// - a failure left HEALING by an ended attempt, or waiting on a re-run that never reported, settles;
+// - a failure whose triage or dispatch job was lost gets it again, for a day (P5.8 L3).
 // Each item stands alone: one that errors is logged and tried again next sweep.
 import {
   ConflictError,
@@ -21,6 +22,7 @@ import type { GitHubApp } from "@pipeheal/github";
 import type { Logger } from "@pipeheal/shared/logger";
 import { pauseIfRateLimited, type InstallationPacing } from "../pacing";
 import { unverifiedComment } from "../pr/comments";
+import type { FailureJobs } from "./failures";
 import { recordUnpublishable } from "./publish";
 import { recordPullState } from "./pull-requests";
 import { requeueSubmission, submissionJobState, type SubmissionsQueue } from "./submissions";
@@ -44,8 +46,9 @@ export interface ReconcileDeps {
   githubApp: GitHubApp | null;
   pacing: InstallationPacing;
   submissions: SubmissionsQueue;
+  jobs: Pick<FailureJobs, "enqueueTriage" | "enqueueFlakyCheck">;
   logger: Logger;
-  /** HEAL_DISPATCH: a red verification starts a retry only when true. */
+  /** HEAL_DISPATCH: dispatches and retries after red CI start only when true. */
   dispatchEnabled?: boolean;
   now?: () => Date;
   /** The overdue work, from the database; tests narrow it to their own rows. */
@@ -85,6 +88,19 @@ export async function reconcile(deps: ReconcileDeps): Promise<void> {
       }
     }
   }
+
+  // A job that ran out of retries keeps its ID, so a lost one is queued under a new key, one per
+  // hour. Both jobs are safe to repeat.
+  const again = `reconcile-${String(Math.floor(now.getTime() / 3_600_000))}`;
+  await each("untriaged", due.untriaged, async (system, item) => {
+    await system.failures.closeWindow(item.failureId);
+    await deps.jobs.enqueueTriage(item, again);
+  });
+  // With dispatch off, a triaged failure rests there. The flaky check queues the dispatch.
+  const undispatched = deps.dispatchEnabled === true ? due.undispatched : [];
+  await each("undispatched", undispatched, async (_system, item) => {
+    await deps.jobs.enqueueFlakyCheck(item, again);
+  });
 
   await each("expired", due.expired, async (system, item) => {
     const reason = await system.attempts.expire(item.attemptId, now);

@@ -86,6 +86,8 @@ GitHub does not redeliver failed webhook deliveries on its own, and every waitin
 | `PR_OPENED`, CI unfinished | 6 h | the same |
 | `HEALING` failure whose newest attempt ended | next sweep | `NEEDS_HUMAN`, `NOT_REPRODUCIBLE` or `FAILED` |
 | Flaky re-run with no report | 6 h | `SKIPPED` |
+| Failure still `DETECTED` after its window | 15 min | close the window and queue triage again, hourly, for a day |
+| Failure still `TRIAGED`, dispatch enabled | 15 min | queue the flaky check (which queues dispatch) again, hourly, for a day |
 
 **Redelivery** runs after the sweep: `workflow_run` and `pull_request` events (CI results first) from the last 24 hours that never got a 2xx, or that the worker gave up on. At most 5 attempts per event, after gaps of 10 min, 30 min, 2 h and 6 h, and at most 50 per sweep.
 

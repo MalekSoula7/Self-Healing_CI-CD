@@ -239,3 +239,40 @@ describe("reconciliation.due: outcomes", () => {
     for (const other of [between, old, merged]) expect(ids).not.toContain(other.attemptId);
   });
 });
+
+describe("reconciliation.due: failures nothing is working on (P5.8 L3)", () => {
+  /** A failure put into `status`, detected `age` minutes ago and last touched then too. */
+  async function waiting(status: "DETECTED" | "TRIAGED", age: number) {
+    const f = await dispatched();
+    await db.pipelineFailure.update({
+      where: { id: f.failure.id },
+      data: { status, createdAt: ago(age), windowClosesAt: ago(age - 5), updatedAt: ago(age) },
+    });
+    const { installationId } = await db.organization.findUniqueOrThrow({
+      where: { id: f.org.id },
+    });
+    return { ...f, row: { orgId: f.org.id, failureId: f.failure.id, installationId } };
+  }
+  const ids = (rows: { failureId: string }[]) => rows.map((row) => row.failureId);
+
+  it.each([
+    ["untriaged", "DETECTED"],
+    ["undispatched", "TRIAGED"],
+  ] as const)("lists %s failures after 15 minutes and for a day", async (kind, status) => {
+    const stuck = await waiting(status, 30);
+    const fresh = await waiting(status, 8);
+    const old = await waiting(status, 25 * 60);
+    const disabled = await waiting(status, 30);
+    const repo = await db.pipelineFailure.findUniqueOrThrow({
+      where: { id: disabled.failure.id },
+    });
+    await disabled.system.repositories.setEnabled(repo.repoId, false);
+
+    const due = await reconciliation(db).due(new Date(), ALL);
+
+    expect(due[kind]).toContainEqual(stuck.row);
+    for (const other of [fresh, old, disabled]) {
+      expect(ids(due[kind])).not.toContain(other.failure.id);
+    }
+  });
+});

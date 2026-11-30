@@ -125,6 +125,10 @@ function deps(f: Fixture, overrides: Partial<ReconcileDeps> = {}): ReconcileDeps
       pausedUntil: () => Promise.resolve(null),
     },
     submissions: queue,
+    jobs: {
+      enqueueTriage: () => Promise.resolve(),
+      enqueueFlakyCheck: () => Promise.resolve(),
+    },
     logger,
     due: async (now) => {
       const due = await reconciliation(db).due(now, 1_000_000);
@@ -136,6 +140,8 @@ function deps(f: Fixture, overrides: Partial<ReconcileDeps> = {}): ReconcileDeps
         unsettled: mine(due.unsettled),
         reruns: mine(due.reruns),
         outcomes: mine(due.outcomes),
+        untriaged: mine(due.untriaged),
+        undispatched: mine(due.undispatched),
       };
     },
     ...overrides,
@@ -223,6 +229,13 @@ function mockGitHub(
     }),
   );
   return { comments };
+}
+
+/** What is due by the real clock, whatever clock the sweep is given. */
+function dueNow(f: Fixture): NonNullable<ReconcileDeps["due"]> {
+  const { due } = deps(f);
+  if (due === undefined) throw new Error("test setup: no listing");
+  return () => due(new Date());
 }
 
 /** As `recordPullRequest` leaves them, `minutes` ago. */
@@ -496,5 +509,56 @@ describe("reconcile: a missed outcome", () => {
     await expect(
       db.healAttempt.findUniqueOrThrow({ where: { id: f.attemptId } }),
     ).resolves.toMatchObject({ outcome: "CLOSED" });
+  });
+});
+
+describe("reconcile: failures nothing is working on (P5.8 L3)", () => {
+  async function waiting(status: "DETECTED" | "TRIAGED") {
+    const f = await attempt();
+    await db.pipelineFailure.update({
+      where: { id: f.failureId },
+      data: { status, createdAt: ago(30), windowClosesAt: ago(25), updatedAt: ago(30) },
+    });
+    const jobs = {
+      enqueueTriage: vi.fn(() => Promise.resolve()),
+      enqueueFlakyCheck: vi.fn(() => Promise.resolve()),
+    };
+    const target = {
+      orgId: f.org.id,
+      failureId: f.failureId,
+      installationId: f.org.installationId,
+    };
+    return { f, jobs, target };
+  }
+
+  it("closes the window of an undiagnosed failure and queues its triage again", async () => {
+    const { f, jobs, target } = await waiting("DETECTED");
+    const now = new Date("2026-11-30T10:20:00Z");
+    const sweep = () => reconcile(deps(f, { jobs, now: () => now, due: dueNow(f) }));
+
+    await sweep();
+    await sweep();
+
+    const key = `reconcile-${String(Math.floor(now.getTime() / 3_600_000))}`;
+    expect(jobs.enqueueTriage.mock.calls).toEqual([
+      [target, key],
+      [target, key],
+    ]);
+    const stored = await db.pipelineFailure.findUniqueOrThrow({ where: { id: f.failureId } });
+    expect(stored.windowClosedAt).not.toBeNull();
+  });
+
+  it("queues a triaged failure's dispatch again only while dispatch is enabled", async () => {
+    const { f, jobs, target } = await waiting("TRIAGED");
+
+    await reconcile(deps(f, { jobs }));
+    expect(jobs.enqueueFlakyCheck).not.toHaveBeenCalled();
+
+    await reconcile(deps(f, { jobs, dispatchEnabled: true }));
+    expect(jobs.enqueueFlakyCheck).toHaveBeenCalledWith(
+      target,
+      expect.stringMatching(/^reconcile-[0-9]+$/),
+    );
+    expect(jobs.enqueueTriage).not.toHaveBeenCalled();
   });
 });
