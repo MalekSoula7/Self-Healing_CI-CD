@@ -34,6 +34,7 @@ describe("verifyOidcToken", () => {
         run_id: RUN_ID,
         run_attempt: 1,
         environment: "pipeheal",
+        sub: CLAIMS.sub,
       },
     });
   });
@@ -207,6 +208,18 @@ describe("sessionProblem", async () => {
       {},
       "not in the pipeheal environment",
     ],
+    [
+      "a subject that doesn't name the environment (a customized template)",
+      { sub: "repo:acme/app:ref:refs/heads/main" },
+      {},
+      "the subject doesn't name the pipeheal environment",
+    ],
+    [
+      "a subject naming a look-alike environment",
+      { sub: "repo:acme/app:environment:pipeheal-prod" },
+      {},
+      "the subject doesn't name the pipeheal environment",
+    ],
     ["another run of the healer", { run_id: 778n }, {}, "not the dispatched run"],
     [
       "an attempt whose dispatch run isn't recorded (D16)",
@@ -235,9 +248,13 @@ describe("sessionProblem", async () => {
   });
 
   it("takes the environment's name in any case, as GitHub does", () => {
-    expect(
-      sessionProblem({ ...claims, environment: "PipeHeal" }, attemptFor(), context),
-    ).toBeNull();
+    const named = {
+      ...claims,
+      environment: "PipeHeal",
+      sub: "repo:acme/app:environment:PipeHeal",
+    };
+
+    expect(sessionProblem(named, attemptFor(), context)).toBeNull();
   });
 
   it("refuses when no attempt matches the signed repository", () => {

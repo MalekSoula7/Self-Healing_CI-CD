@@ -316,7 +316,7 @@ jobs:
           fetch-depth: 50
           persist-credentials: false   # no token left in .git/config for code under test to read
       # Customers add the same toolchain and service setup as their CI here (setup-node, setup-python, services...).
-      # Turn their caching off: this job runs code under test.
+      # Turn their caching off (setup-node: package-manager-cache: false): this job runs code under test.
       # Not the dependency install: heal-action runs it after opening its session (see "The runner is not a sandbox").
       - uses: pipeheal/heal-action@v1   # until published: MalekSoula7/Self-Healing_CI-CD/packages/heal-action@<sha> (D19)
         with:
@@ -329,7 +329,8 @@ Rules:
 - Onboarding pre-fills this YAML with setup steps detected from the repo (package.json / lockfile, pyproject / requirements) and offers a "Verify setup" button that dispatches a no-op dry run.
 - If the workflow file is missing, the failure goes to `NEEDS_SETUP` and the dashboard shows the fix.
 - Customers must not give the healer workflow any secrets. Onboarding and docs say so explicitly.
-- **Environment (D20).** The healer job names `environment: pipeheal`. Its OIDC tokens then carry `sub = repo:<owner>/<repo>:environment:pipeheal` instead of the default branch's, so a cloud trust policy written for the default branch doesn't match them. Onboarding tells customers that no trust policy may accept the healer's claims, and that the environment takes no secrets. GitHub creates the environment when the first run names it.
+- **Environment (D20).** The healer job names `environment: pipeheal`. Its OIDC tokens then carry `sub = repo:<owner>/<repo>:environment:pipeheal` instead of the default branch's, so a cloud trust policy that matches the default branch's `sub` exactly no longer matches them. The environment takes no secrets. GitHub creates it when the first run names it.
+- **What D20 doesn't stop.** A trust policy with a wildcard (`repo:<owner>/<repo>:*`), or one matching `repository`, `repository_id`, `ref` (still the default branch), `workflow_ref` or `actor`, can still accept a token minted by code under test. Customers must be told that no trust policy may accept the healer's claims. Onboarding doesn't say so yet (P6.2), so it has to be said by hand before `HEAL_DISPATCH` covers anything but a sandbox.
 - **Not covered by D20:** code under test can still write the default branch's Actions cache with the job's runtime token. Setup steps without caching only keep our own steps from saving to it.
 - **To verify in P5.7:** private repositories on free plans can't configure environments, and GitHub's docs don't say whether a job naming one still runs there with the claim.
 
@@ -344,7 +345,7 @@ The heal action requests an OIDC token with audience `pipeheal` and calls `POST 
 - the RS256 signature against GitHub's Actions JWKS; `iss` exactly `https://token.actions.githubusercontent.com`, `aud`, expiry, and a token at most 15 minutes old. Enterprise custom issuers aren't supported;
 - `repository_id` and `repository_owner_id`: the attempt is looked up only through them, so a runner of one repository can't reach another's attempts;
 - `event_name == workflow_dispatch`, `ref` is the default branch, `workflow_ref` points at `.github/workflows/pipeheal.yml` on the default branch, and `job_workflow_ref` equals it (the token's job isn't a reusable workflow from elsewhere);
-- `environment` is `pipeheal`, in any case (D20);
+- `environment` is `pipeheal`, in any case, and `sub` names it too (`environment:pipeheal`), so an organization's customized subject must include the environment (D20);
 - `actor` is the App's bot account, `<GITHUB_APP_SLUG>[bot]` (only our dispatches can open a session);
 - `run_id` equals the healer run recorded for the attempt, and `run_attempt` is 1 (D16). The dispatcher records the run that `workflow_dispatch` with `return_run_details` returned (`attempts.recordDispatch`); until it does, no session opens. The run ID is what ties a token to this attempt rather than to another healer run in the same repository;
 - the `HealAttempt` is `DISPATCHED`, within the 15-minute dispatch timeout, and has no session yet. The org must be active and the repository enabled; these are re-checked in the same atomic update that opens the session.
@@ -829,7 +830,7 @@ Raised in the 2026-09-27 alignment, to decide in the phase named:
   - **A baseline with no reports.** When `junitGlob` is set but the baseline has no reports, it is only a draft. Consider refusing, or requiring at least one failing test when the failing check is `test` (M3 option).
 - **From P4.8 and the end-of-Phase-4 security review:**
   - **D20 (H1)** is built (2026-11-28). Verify it on the sandbox (P5.7) before turning `HEAL_DISPATCH` on, and for sandbox repositories only until its limits (§5.3) are accepted.
-  - **Healer setup check (P6.2).** "Verify setup" should read the healer file and report a missing `environment: pipeheal`; today only the session refusal shows it.
+  - **Healer setup check (P6.2).** "Verify setup" should read the healer file and report a missing `environment: pipeheal`. Today the session is refused and the attempt fails 15 minutes later as "the healer never started", holding the repository and counting against its caps; record the refusal reason once the run ID matches (D20 review L3).
   - **Stale `defaultBranch` (M4).** After a rename, the dispatch and the OIDC `ref` check use the stored `defaultBranch`, so the old branch's `pipeheal.yml` could be dispatched and accepted. Fix it in one of two ways:
     - update `defaultBranch` from every `workflow_run` payload (together with `fullName`, P4.3b M2);
     - or read the repository right before the dispatch.
@@ -856,11 +857,11 @@ Raised in the 2026-09-27 alignment, to decide in the phase named:
   - `createLocalAttempt` lives in `apps/worker` (for its database test), so the production worker's code includes it, unreachable from any route. Move it to a dev-only entry if that matters (review I1).
   - Local orgs use fixed positive fake GitHub IDs (990000000001...). Only the dev database guard keeps them off a real database. A `kind` column or a reserved slug would let the webhook path refuse to upsert onto one (review L2).
 - **From P4.5 and its security review:**
-  - **D20 (built 2026-11-28, §5.3):** the healer job runs code from `target_sha`, which may be a branch's, in a job on the default branch. That code can read heal-action's own environment through `/proc/$PPID/environ` (or with the runner's passwordless sudo), which the scrubbed child environment can't prevent. So it can mint OIDC tokens with `sub = repo:<o>/<r>:ref:refs/heads/<default>` for any audience, and use `ACTIONS_RUNTIME_TOKEN` to write the default-branch cache scope. The proposal:
+  - **D20 (decided 2026-11-28; the gateway check is built, §5.3):** the healer job runs code from `target_sha`, which may be a branch's, in a job on the default branch. That code can read heal-action's own environment through `/proc/$PPID/environ` (or with the runner's passwordless sudo), which the scrubbed child environment can't prevent. So it can mint OIDC tokens with `sub = repo:<o>/<r>:ref:refs/heads/<default>` for any audience, and use `ACTIONS_RUNTIME_TOKEN` to write the default-branch cache scope. The decision:
     - run the healer job in a GitHub environment (`environment: pipeheal`), so its `sub` names the environment and stops matching cloud trust policies written for the default branch;
     - have the gateway require the `environment` claim (§5.4);
-    - generate setup steps with caching off;
-    - tell customers in onboarding that no cloud trust policy may accept the healer's claims.
+    - generate setup steps with caching off (not built: onboarding, P6.2);
+    - tell customers in onboarding that no cloud trust policy may accept the healer's claims (not built: P6.2).
   - P5.1: accept only the paths the server issued edits for. Better, rebuild the final contents from the server's own edit log (every `old_str`/`new_str` and `content`) over the GitHub base at `target_sha`, and refuse a submission that differs (review M4). The runner already submits only the files its edits wrote.
   - Make the CI job that runs `bundle.test.ts` required on `main`, and add a CODEOWNERS entry for `packages/heal-action/dist/`. The D19 pin must point at a commit on protected `main` (review L9).
   - Consider protecting `.gitattributes` and `.gitignore` from the agent's edits in the policy: they can blind the per-edit diff (review L3).

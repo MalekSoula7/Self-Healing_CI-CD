@@ -14,6 +14,7 @@ export const OIDC_AUDIENCE = "pipeheal";
 export const HEALER_WORKFLOW_PATH = ".github/workflows/pipeheal.yml";
 /** The GitHub environment the healer job must run in (D20). Names aren't case sensitive. */
 export const HEALER_ENVIRONMENT = "pipeheal";
+const SUBJECT_NAMES_ENVIRONMENT = /(^|:)environment:pipeheal(:|$)/i;
 /** Tolerated clock skew between GitHub and us. */
 const CLOCK_TOLERANCE_S = 30;
 /** GitHub's tokens live minutes; an older one (or one issued in the future) is refused. */
@@ -44,6 +45,8 @@ const claimsSchema = z.object({
   /** The workflow file of the job that asked for the token: a reusable workflow's, if any. */
   job_workflow_ref: z.string().max(2_000),
   actor: z.string().max(200),
+  /** What cloud trust policies match; an organization can customize its form. */
+  sub: z.string().max(2_000),
   /** Present when the token's job names a GitHub environment. */
   environment: z.string().max(255).optional(),
   run_id: numericId,
@@ -123,6 +126,11 @@ export function sessionProblem(
   // environment, not the default branch, which cloud trust policies are written for.
   if (claims.environment?.toLowerCase() !== HEALER_ENVIRONMENT) {
     return "not in the pipeheal environment";
+  }
+  // A customized subject that leaves the environment out would still match the branch's trust
+  // policies, so the subject itself must name it (D20 review M2).
+  if (!SUBJECT_NAMES_ENVIRONMENT.test(claims.sub)) {
+    return "the subject doesn't name the pipeheal environment";
   }
   // Only the App's own dispatches can open a session.
   if (claims.actor.toLowerCase() !== `${context.appSlug}[bot]`.toLowerCase()) {
