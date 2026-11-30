@@ -63,8 +63,12 @@ export async function redeliverFailed(deps: RedeliverDeps): Promise<number> {
     const delivered = sent.some((attempt) => attempt.ok);
     return delivered && !gaveUp.has(guid) ? [] : [latest];
   });
-  // Oldest first, so events are processed roughly in the order they happened.
-  due.sort((a, b) => a.deliveredAt.getTime() - b.deliveredAt.getTime());
+  // CI results first, so pull request events never crowd them out of a sweep; then oldest
+  // first, so events are processed roughly in the order they happened.
+  const rank = (event: string) => (event === "workflow_run" ? 0 : 1);
+  due.sort(
+    (a, b) => rank(a.event) - rank(b.event) || a.deliveredAt.getTime() - b.deliveredAt.getTime(),
+  );
 
   let asked = 0;
   for (const delivery of due.slice(0, MAX_PER_SWEEP)) {

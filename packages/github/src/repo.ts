@@ -90,6 +90,8 @@ export const pullRequestSchema = z.object({
   state: z.string(),
   draft: z.boolean().optional(),
   merged: z.boolean().optional(),
+  updated_at: z.iso.datetime({ offset: true }).optional(),
+  closed_at: z.iso.datetime({ offset: true }).nullable().optional(),
   head: z.object({ ref: z.string(), sha, repo: repoRef.nullable() }),
   base: z.object({ ref: z.string(), repo: repoRef }),
 });
@@ -195,6 +197,9 @@ export function toPullRequest(pull: z.output<typeof pullRequestSchema>) {
     state: pull.state,
     draft: pull.draft ?? false,
     merged: pull.merged ?? false,
+    /** When GitHub last changed it: orders two reads of the same pull request. */
+    updatedAt: pull.updated_at === undefined ? null : new Date(pull.updated_at),
+    closedAt: pull.closed_at == null ? null : new Date(pull.closed_at),
     headRef: pull.head.ref,
     headSha: pull.head.sha,
     baseRef: pull.base.ref,

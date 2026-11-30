@@ -460,6 +460,9 @@ export const prOutcomeSchema = z.strictObject({
   number: z.int().positive(),
   branch: z.string().regex(/^pipeheal\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/),
   outcome: z.enum(["merged", "closed", "open"]),
+  /** GitHub's `updated_at` and `closed_at` of the read, when it said. */
+  updatedAt: z.date().nullable().default(null),
+  closedAt: z.date().nullable().default(null),
 });
 export type PrOutcomeInput = z.input<typeof prOutcomeSchema>;
 

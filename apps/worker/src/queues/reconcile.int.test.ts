@@ -135,6 +135,7 @@ function deps(f: Fixture, overrides: Partial<ReconcileDeps> = {}): ReconcileDeps
         opened: mine(due.opened),
         unsettled: mine(due.unsettled),
         reruns: mine(due.reruns),
+        outcomes: mine(due.outcomes),
       };
     },
     ...overrides,
@@ -146,10 +147,12 @@ function mockGitHub(
   options: {
     runs?: Record<string, unknown>[];
     pulls?: "open" | "none" | "other-base" | "other-head";
+    pullState?: "open" | "closed";
   } = {},
 ) {
   const api = `https://api.github.com/repos/${f.fullName}`;
   const comments: string[] = [];
+  const pullState = options.pullState ?? "open";
   const repoRef = { id: Number(f.githubRepoId), full_name: f.fullName };
   const pull = (base: string, head = f.commitSha) => ({
     number: 42,
@@ -196,7 +199,7 @@ function mockGitHub(
             ],
       ),
     ),
-    http.get(`${api}/pulls/42`, () => HttpResponse.json(pull("main"))),
+    http.get(`${api}/pulls/42`, () => HttpResponse.json({ ...pull("main"), state: pullState })),
     http.get(`${api}/actions/runs/:runId/attempts/:attempt/jobs`, ({ params }) =>
       HttpResponse.json({
         total_count: 1,
@@ -478,5 +481,20 @@ describe("reconcile: verification timeouts", () => {
     );
 
     await expect(f.state()).resolves.toMatchObject({ attempt: "PR_OPENED" });
+  });
+});
+
+describe("reconcile: a missed outcome", () => {
+  it("records what GitHub says about a pull request no event reported", async () => {
+    const f = await attempt();
+    await opened(f, 6 * 60 + 1);
+    await f.set({ status: "VERIFIED" });
+    mockGitHub(f, { pullState: "closed" });
+
+    await reconcile(deps(f));
+
+    await expect(
+      db.healAttempt.findUniqueOrThrow({ where: { id: f.attemptId } }),
+    ).resolves.toMatchObject({ outcome: "CLOSED" });
   });
 });

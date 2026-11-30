@@ -220,3 +220,22 @@ describe("attempts.settleFailure", () => {
     await expect(f.failureStatus()).resolves.toBe("HEALING");
   });
 });
+
+describe("reconciliation.due: outcomes", () => {
+  it("looks again at an open pull request every six hours, for thirty days", async () => {
+    const dueNow = await dispatched();
+    await dueNow.set({ prNumber: 1, prOpenedAt: ago(6 * 60 + 1) });
+    const between = await dispatched();
+    await between.set({ prNumber: 2, prOpenedAt: ago(3 * 60) });
+    const old = await dispatched();
+    await old.set({ prNumber: 3, prOpenedAt: ago(31 * 24 * 60 + 1) });
+    const merged = await dispatched();
+    await merged.set({ prNumber: 4, prOpenedAt: ago(6 * 60 + 1), outcome: "MERGED" });
+
+    const due = await reconciliation(db).due(new Date(), ALL);
+    const ids = due.outcomes.map((row) => row.attemptId);
+
+    expect(ids).toContain(dueNow.attemptId);
+    for (const other of [between, old, merged]) expect(ids).not.toContain(other.attemptId);
+  });
+});

@@ -264,3 +264,40 @@ describe("attempts.recordOutcome", () => {
     await expect(record(f, "merged", { branch: "main" })).rejects.toThrow();
   });
 });
+
+describe("attempts.recordOutcome: order of reads", () => {
+  const at = (minute: number) => new Date(Date.UTC(2026, 10, 30, 12, minute));
+  const record = (
+    f: Awaited<ReturnType<typeof opened>>,
+    outcome: "closed" | "open",
+    minute: number,
+  ) =>
+    f.system.attempts.recordOutcome(f.repo.id, {
+      number: 7,
+      branch: f.branch,
+      outcome,
+      updatedAt: at(minute),
+      closedAt: outcome === "closed" ? at(minute) : null,
+    });
+
+  it("takes GitHub closing time, and ignores an older read that arrives late", async () => {
+    const f = await opened();
+    await record(f, "closed", 10);
+    expect((await f.stored()).closedAt).toEqual(at(10));
+
+    await expect(record(f, "open", 5)).resolves.toBe(0);
+    expect(await f.stored()).toMatchObject({ outcome: "CLOSED" });
+
+    await expect(record(f, "open", 20)).resolves.toBe(1);
+    await expect(record(f, "closed", 15)).resolves.toBe(0);
+    expect(await f.stored()).toMatchObject({ outcome: null });
+  });
+
+  it("writes once when the same state is recorded twice at once", async () => {
+    const f = await opened();
+
+    const results = await Promise.all([record(f, "closed", 10), record(f, "closed", 10)]);
+
+    expect(results.sort()).toEqual([0, 1]);
+  });
+});

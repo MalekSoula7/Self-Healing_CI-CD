@@ -22,7 +22,19 @@ export const RECONCILE_AFTER_MS = {
   openPullRequest: minutes(10),
   /** A flaky re-run that never reports. */
   rerun: minutes(6 * 60),
+  /** A pull request without an outcome is read again this often: its event may be lost. */
+  outcomeEvery: minutes(6 * 60),
+  /** And for this long after it was opened. */
+  outcomeFor: minutes(30 * 24 * 60),
 } as const;
+
+/**
+ * The part of each `outcomeEvery` in which a pull request is due: the sweep's interval, so each
+ * sweep takes its share and nothing has to be written down.
+ */
+const OUTCOME_SLOT_MS = minutes(5);
+/** The newest pull requests without an outcome that a sweep looks through. */
+const OUTCOME_SCAN = 1_000;
 
 /** Attempts a runner is still expected to move on. */
 const WITH_RUNNER: AttemptStatus[] = ["DISPATCHED", "RUNNING", "AWAITING_SUBMISSION"];
@@ -42,66 +54,80 @@ export function reconciliation(db: Db) {
       const before = (ms: number) => new Date(now.getTime() - ms);
       const ids = { id: true, orgId: true, updatedAt: true } as const;
       const oldest = { orderBy: { updatedAt: "asc" }, take: limit } as const;
-      const [expired, submissions, publishing, opened, unsettled, reruns] = await Promise.all([
-        db.healAttempt.findMany({
-          where: {
-            OR: [
-              {
-                status: "DISPATCHED",
-                sessionOpenedAt: null,
-                dispatchedAt: { lte: before(DISPATCH_TIMEOUT_MS) },
+      const [expired, submissions, publishing, opened, unsettled, reruns, unclosed] =
+        await Promise.all([
+          db.healAttempt.findMany({
+            where: {
+              OR: [
+                {
+                  status: "DISPATCHED",
+                  sessionOpenedAt: null,
+                  dispatchedAt: { lte: before(DISPATCH_TIMEOUT_MS) },
+                },
+                { status: { in: WITH_RUNNER }, sessionExpiresAt: { lte: now } },
+              ],
+            },
+            select: ids,
+            ...oldest,
+          }),
+          db.healAttempt.findMany({
+            where: {
+              status: { in: ["VALIDATING", "VALIDATED"] },
+              updatedAt: { lte: before(RECONCILE_AFTER_MS.submission) },
+            },
+            select: { ...ids, status: true },
+            ...oldest,
+          }),
+          db.healAttempt.findMany({
+            where: {
+              status: "PUBLISHING",
+              updatedAt: { lte: before(RECONCILE_AFTER_MS.publishing) },
+            },
+            select: ids,
+            ...oldest,
+          }),
+          db.healAttempt.findMany({
+            where: {
+              status: "PR_OPENED",
+              prOpenedAt: { lte: before(RECONCILE_AFTER_MS.openPullRequest) },
+            },
+            select: { ...ids, prOpenedAt: true },
+            orderBy: { prOpenedAt: "asc" },
+            take: limit,
+          }),
+          db.healAttempt.findMany({
+            where: {
+              status: { in: Object.keys(ENDED) as AttemptStatus[] },
+              failure: { status: "HEALING" },
+            },
+            select: ids,
+            ...oldest,
+          }),
+          db.failedRun.findMany({
+            where: {
+              rerunByUs: true,
+              // Not reported yet. In the query, so reported ones never fill the page.
+              rerunFromAttempt: { equals: db.failedRun.fields.runAttempt },
+              updatedAt: { lte: before(RECONCILE_AFTER_MS.rerun) },
+              failure: { status: "TRIAGED" },
+            },
+            select: { orgId: true, failureId: true },
+            ...oldest,
+          }),
+          db.healAttempt.findMany({
+            where: {
+              prNumber: { not: null },
+              outcome: null,
+              prOpenedAt: {
+                gte: before(RECONCILE_AFTER_MS.outcomeFor),
+                lte: before(RECONCILE_AFTER_MS.openPullRequest),
               },
-              { status: { in: WITH_RUNNER }, sessionExpiresAt: { lte: now } },
-            ],
-          },
-          select: ids,
-          ...oldest,
-        }),
-        db.healAttempt.findMany({
-          where: {
-            status: { in: ["VALIDATING", "VALIDATED"] },
-            updatedAt: { lte: before(RECONCILE_AFTER_MS.submission) },
-          },
-          select: { ...ids, status: true },
-          ...oldest,
-        }),
-        db.healAttempt.findMany({
-          where: {
-            status: "PUBLISHING",
-            updatedAt: { lte: before(RECONCILE_AFTER_MS.publishing) },
-          },
-          select: ids,
-          ...oldest,
-        }),
-        db.healAttempt.findMany({
-          where: {
-            status: "PR_OPENED",
-            prOpenedAt: { lte: before(RECONCILE_AFTER_MS.openPullRequest) },
-          },
-          select: { ...ids, prOpenedAt: true },
-          orderBy: { prOpenedAt: "asc" },
-          take: limit,
-        }),
-        db.healAttempt.findMany({
-          where: {
-            status: { in: Object.keys(ENDED) as AttemptStatus[] },
-            failure: { status: "HEALING" },
-          },
-          select: ids,
-          ...oldest,
-        }),
-        db.failedRun.findMany({
-          where: {
-            rerunByUs: true,
-            // Not reported yet. In the query, so reported ones never fill the page.
-            rerunFromAttempt: { equals: db.failedRun.fields.runAttempt },
-            updatedAt: { lte: before(RECONCILE_AFTER_MS.rerun) },
-            failure: { status: "TRIAGED" },
-          },
-          select: { orgId: true, failureId: true },
-          ...oldest,
-        }),
-      ]);
+            },
+            select: { ...ids, prOpenedAt: true },
+            orderBy: { prOpenedAt: "desc" },
+            take: OUTCOME_SCAN,
+          }),
+        ]);
       const ref = (row: { id: string; orgId: string; updatedAt: Date }) => ({
         orgId: row.orgId,
         attemptId: row.id,
@@ -114,6 +140,15 @@ export function reconciliation(db: Db) {
         opened: opened.map((row) => ({ ...ref(row), since: row.prOpenedAt ?? row.updatedAt })),
         unsettled: unsettled.map(ref),
         reruns,
+        outcomes: unclosed
+          .filter(
+            (row) =>
+              row.prOpenedAt !== null &&
+              (now.getTime() - row.prOpenedAt.getTime()) % RECONCILE_AFTER_MS.outcomeEvery <
+                OUTCOME_SLOT_MS,
+          )
+          .slice(0, limit)
+          .map(ref),
       };
     },
   };

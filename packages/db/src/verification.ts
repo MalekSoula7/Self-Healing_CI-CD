@@ -118,13 +118,26 @@ export function attemptVerification(db: Db, orgId: string, actor: Actor) {
 
     /**
      * Records what became of a pull request on every attempt that shares it (a retry does).
-     * "open" clears a closed one that was reopened; a merge is final. Returns how many changed.
+     * "open" clears a closed one that was reopened; a merge is final, and a read older than one
+     * already recorded changes nothing. Returns how many attempts changed.
      */
     async recordOutcome(repoId: string, input: PrOutcomeInput) {
       const repo = idSchema.safeParse(repoId);
       if (!repo.success) throw new NotFoundError("repository not found");
-      const { number, branch, outcome: state } = prOutcomeSchema.parse(input);
+      const { number, branch, outcome: state, updatedAt, closedAt } = prOutcomeSchema.parse(input);
       const outcome = state === "open" ? null : state === "merged" ? "MERGED" : "CLOSED";
+      // The states this one may replace; compare-and-set, so a concurrent read writes once.
+      const replaces: { outcome: "CLOSED" | null }[] =
+        outcome === "MERGED"
+          ? [{ outcome: null }, { outcome: "CLOSED" }]
+          : outcome === "CLOSED"
+            ? [{ outcome: null }]
+            : [{ outcome: "CLOSED" }];
+      const notOlder =
+        updatedAt === null
+          ? {}
+          : { OR: [{ prUpdatedAt: null }, { prUpdatedAt: { lte: updatedAt } }] };
+      const seen = updatedAt === null ? {} : { prUpdatedAt: updatedAt };
       return db.$transaction(async (tx) => {
         const attempts = await tx.healAttempt.findMany({
           where: { orgId, prNumber: number, branch, failure: { repoId: repo.data } },
@@ -132,13 +145,24 @@ export function attemptVerification(db: Db, orgId: string, actor: Actor) {
         });
         let changed = 0;
         for (const attempt of attempts) {
-          if (attempt.outcome === outcome) continue;
           const { count } = await tx.healAttempt.updateMany({
-            // Compare-and-set: a merge recorded meanwhile stays.
-            where: { id: attempt.id, orgId, OR: [{ outcome: null }, { outcome: "CLOSED" }] },
-            data: { outcome, closedAt: outcome === null ? null : new Date() },
+            where: { id: attempt.id, orgId, AND: [{ OR: replaces }, notOlder] },
+            data: {
+              outcome,
+              closedAt: outcome === null ? null : (closedAt ?? new Date()),
+              ...seen,
+            },
           });
-          if (count === 0) continue;
+          if (count === 0) {
+            // The same state read later still raises the mark.
+            if (updatedAt !== null) {
+              await tx.healAttempt.updateMany({
+                where: { id: attempt.id, orgId, outcome, ...notOlder },
+                data: seen,
+              });
+            }
+            continue;
+          }
           changed++;
           await writeAudit(tx, orgId, actor, {
             action: "attempt.outcome",

@@ -4,6 +4,7 @@
 // - a lost validation or publish job is queued again, and given up on after 2 hours;
 // - an interrupted publish is finished from what GitHub has: its PR recorded, or the attempt failed;
 // - an open pull request is verified (a webhook may be missed), or after its timeout UNVERIFIED;
+// - a pull request without an outcome is read again every few hours, in case its event was lost;
 // - a failure left HEALING by an ended attempt, or waiting on a re-run that never reported, settles.
 // Each item stands alone: one that errors is logged and tried again next sweep.
 import {
@@ -21,6 +22,7 @@ import type { Logger } from "@pipeheal/shared/logger";
 import { pauseIfRateLimited, type InstallationPacing } from "../pacing";
 import { unverifiedComment } from "../pr/comments";
 import { recordUnpublishable } from "./publish";
+import { recordPullState } from "./pull-requests";
 import { requeueSubmission, submissionJobState, type SubmissionsQueue } from "./submissions";
 import { recordUncheckable } from "./validate";
 import { verifyAttempt, type Verifiable, type VerifyOutcome } from "./verify";
@@ -118,6 +120,10 @@ export async function reconcile(deps: ReconcileDeps): Promise<void> {
     await system.attempts.settleFailure(item.attemptId);
   });
 
+  await each("outcome", due.outcomes, async (system, item) => {
+    await checkOutcome(deps, system, item);
+  });
+
   await each("rerun", due.reruns, async (system, item) => {
     await system.failures.settle(item.failureId, {
       status: "SKIPPED",
@@ -139,6 +145,27 @@ async function github<T>(
     await pauseIfRateLimited(deps.pacing, installationId, error);
     throw error;
   }
+}
+
+/**
+ * What became of a pull request no webhook told of: closed while it was being published, while the
+ * repository was disabled, or in a delivery that never arrived (P5.4 review M1).
+ */
+async function checkOutcome(deps: ReconcileDeps, system: SystemScope, item: Item): Promise<void> {
+  const attempt = await system.attempts.forVerification(item.attemptId);
+  if (attempt === null) return;
+  const { branch, prNumber } = attempt;
+  const { repo } = attempt.failure;
+  const active =
+    attempt.org.status === "ACTIVE" && repo.enabled && repo.removedFromInstallationAt === null;
+  const app = deps.githubApp;
+  if (!active || app === null || branch === null || prNumber === null) return;
+  const { installationId } = attempt.org;
+  const pull = await github(deps, installationId, async () =>
+    (await app.installation(installationId)).repo(repo.fullName).getPullRequest(prNumber),
+  );
+  if (pull === "paused" || pull.fromFork || pull.headRef !== branch) return;
+  await recordPullState(system, repo.id, pull);
 }
 
 /**

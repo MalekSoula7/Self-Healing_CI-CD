@@ -147,6 +147,17 @@ describe("redeliverFailed", () => {
     expect(redelivered).toEqual([1]);
   });
 
+  it("sends workflow_run events ahead of pull_request ones", async () => {
+    const redelivered = mockDeliveries([
+      { id: 1, guid: randomUUID(), minutesAgo: 90, status: 502, event: "pull_request" },
+      { id: 2, guid: randomUUID(), minutesAgo: 60, status: 502, event: "workflow_run" },
+    ]);
+
+    await redeliverFailed(deps());
+
+    expect(redelivered).toEqual([2, 1]);
+  });
+
   it("never replays installation events: their order matters", async () => {
     const redelivered = mockDeliveries(
       ["installation", "installation_repositories", "ping"].map((event, index) => ({
