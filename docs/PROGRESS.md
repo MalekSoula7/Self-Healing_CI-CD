@@ -1286,3 +1286,11 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
 - **Gate:** typecheck, lint, format, 2,565 tests. Timeouts under load showed up again after a reboot.
 - **Next:** P5.5.
 
+## 2026-11-30 · P5.5 one heal per branch
+
+- **What it does** (SPEC §2.8, new): the newest failing commit of a branch supersedes older heals that haven't opened a PR; older failures step aside; merge-queue, tag and deleted branches are skipped at dispatch.
+- No schema change and no new GitHub permission: one branch read before the claim.
+- **Review:** no separate security review (no gateway, GitHub package, policy or action change); it is in P5.8's scope.
+- **Gate:** typecheck, lint, format, 2,578 tests.
+- **Model offline** (Malek): `heal:local` and the real end-to-end run wait.
+

@@ -103,6 +103,18 @@ GitHub does not redeliver failed webhook deliveries on its own, and every waitin
 - A merge is final. A read older, by GitHub's `updated_at`, than one already recorded changes nothing. `closedAt` is GitHub's `closed_at`.
 - A pull request still without an outcome is read again every 6 hours for 30 days, since its event can be lost: closed while publishing or while the repository was disabled, or never delivered.
 
+### 2.8 One heal per branch, in code (P5.5)
+
+Before claiming, the dispatcher reads the failing branch's tip.
+
+- **No such branch** (a tag, or deleted), or a merge queue's: `SKIPPED`. Nothing could take the pull request.
+- **The failed commit is the tip:** the claim ends older heals of the branch that have written nothing (`DISPATCHED` to `VALIDATED`), revoking their sessions, and settles older untriaged or waiting failures there. It is one transaction: nothing ends unless the new heal starts. A superseded first attempt leaves its failure `SKIPPED`; a superseded retry leaves it `NEEDS_HUMAN`. "Older" means recorded earlier.
+- **A publish in progress** is left to finish, and holds the repository.
+- **An open pull request** is left to its reviewer.
+- **The tip is another commit** whose failure is `HEALING` or has a PR: this failure is `SKIPPED` as superseded. If the tip hasn't failed, it is healed as usual (the PR needs the failed commit on the branch, §2.5).
+
+**Loops.** Runs on `pipeheal/*` never open a failure, and the healer's own runs are ignored. If a merged fix breaks the branch again, that is a new failure; a person merged it, and the attempt caps (D18) bound what follows.
+
 ### 2.5 The pull request, in code (P5.2)
 
 A passing validation queues `publish` on the `submissions` queue.
