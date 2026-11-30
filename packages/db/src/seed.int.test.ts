@@ -77,4 +77,17 @@ describe("seed", () => {
     expect(after.auditLogs).toHaveLength(1);
     expect(after.repositories[0]?.enabled).toBe(!repo.enabled);
   });
+
+  it("creates a healed demo failure with an attempt and its timeline", async () => {
+    await seed(db);
+
+    const healed = await db.healAttempt.findFirstOrThrow({
+      where: { org: { slug: SEED_ORG_SLUG }, status: "VERIFIED" },
+      include: { events: true, failure: true },
+    });
+
+    expect(healed).toMatchObject({ prNumber: 1, outcome: "MERGED" });
+    expect(healed.failure.status).toBe("VERIFIED");
+    expect(healed.events.length).toBeGreaterThan(5);
+  });
 });

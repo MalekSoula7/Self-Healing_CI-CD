@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { AttemptTimeline } from "@/components/attempt-timeline";
 import { requireOrgMember } from "@/lib/auth/session";
 import { label, percent, shortSha, storedRecentChanges, storedSignals } from "@/lib/failures";
 
-// SPEC §11: one failure: its triage (category, summary), each failed job's error window and
-// signals, and what changed since the last green commit. Error windows and diffs are customer
-// content, already redacted: shown as text, never as markup.
+// SPEC §11: one failure: its triage (category, summary), the healing attempts and their
+// timelines, each failed job's error window and signals, and what changed since the last green
+// commit. Windows and diffs are customer content, already redacted: text, never markup.
 export default async function FailurePage({ params }: PageProps<"/[org]/failures/[id]">) {
   const { org, id } = await params;
   const scope = await requireOrgMember(org);
@@ -13,6 +14,7 @@ export default async function FailurePage({ params }: PageProps<"/[org]/failures
   if (failure === null) notFound();
   const repo = await scope.repositories.get(failure.repoId);
   const recent = storedRecentChanges(failure.recentChanges);
+  const attempts = await scope.failures.timeline(failure.id);
 
   return (
     <main className="flex flex-col gap-8">
@@ -31,6 +33,18 @@ export default async function FailurePage({ params }: PageProps<"/[org]/failures
             : ` · ${label(failure.category)} (${percent(failure.confidence)} confidence)`}
         </p>
         <p>{failure.summary ?? "Not triaged yet."}</p>
+        {failure.skipReason === null ? null : (
+          <p className="text-sm text-muted-foreground">{failure.skipReason}</p>
+        )}
+      </section>
+
+      <section className="flex flex-col gap-4">
+        <h2 className="text-xl font-semibold">Healing attempts</h2>
+        {attempts.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No healer has run for this failure.</p>
+        ) : (
+          attempts.map((attempt) => <AttemptTimeline key={attempt.id} attempt={attempt} />)
+        )}
       </section>
 
       <section className="flex flex-col gap-4">

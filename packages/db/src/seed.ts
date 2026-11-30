@@ -155,6 +155,7 @@ export async function seed(db: Db): Promise<void> {
       where: { orgId_githubRepoId: { orgId: org.id, githubRepoId: -1n } },
     });
     await seedFailure(tx, org.id, demoNode.id);
+    await seedHealed(tx, org.id, demoNode.id);
 
     const alreadySeeded = await tx.auditLog.findFirst({
       where: { orgId: org.id, action: "org.seeded" },
@@ -174,6 +175,7 @@ export async function seed(db: Db): Promise<void> {
 }
 
 export const SEED_FAILURE_SHA = "5eed".repeat(10);
+const SEED_HEALED_SHA = "7a3f".repeat(10);
 
 /** A triaged typecheck failure on demo-node, as the worker stores one (SPEC §6.2), for the UI. */
 async function seedFailure(tx: Prisma.TransactionClient, orgId: string, repoId: string) {
@@ -278,5 +280,114 @@ async function seedFailure(tx: Prisma.TransactionClient, orgId: string, repoId: 
       ].join("\n"),
       signals,
     },
+  });
+}
+
+/** A healed failure with its attempt's timeline, so the failure page has one to show. */
+async function seedHealed(tx: Prisma.TransactionClient, orgId: string, repoId: string) {
+  const { id: failureId } = await tx.pipelineFailure.upsert({
+    where: { repoId_headSha: { repoId, headSha: SEED_HEALED_SHA } },
+    update: {},
+    create: {
+      orgId,
+      repoId,
+      headSha: SEED_HEALED_SHA,
+      headBranch: "main",
+      status: "VERIFIED",
+      category: "TYPECHECK",
+      confidence: 0.95,
+      summary: "A renamed function left its callers behind.",
+      windowClosesAt: new Date(),
+      windowClosedAt: new Date(),
+    },
+  });
+  const diff = [
+    "diff --git a/src/cart.ts b/src/cart.ts",
+    "@@ -1,3 +1,3 @@",
+    "-export function lineTotals(item: Item): number {",
+    "+export function lineTotal(item: Item): number {",
+    "   return item.price * item.quantity;",
+    " }",
+  ].join(String.fromCharCode(10));
+  const attempt = await tx.healAttempt.upsert({
+    where: { failureId_attemptNo: { failureId, attemptNo: 1 } },
+    update: {},
+    create: {
+      orgId,
+      failureId,
+      attemptNo: 1,
+      status: "VERIFIED",
+      targetSha: SEED_HEALED_SHA,
+      failingCheck: "typecheck",
+      iterations: 2,
+      fix: {
+        rootCause: "lineTotal was renamed to lineTotals, but its callers weren't.",
+        changes: "Restored the name lineTotal in src/cart.ts.",
+        verification: "The typecheck passes.",
+        confidence: "high",
+      },
+      validation: {
+        passed: true,
+        reasons: [],
+        violations: [],
+        behavior: { available: true, reason: null },
+        checks: [
+          { name: "typecheck", exitCode: 0 },
+          { name: "test", exitCode: 0 },
+        ],
+        judge: [],
+        draftReasons: [],
+        changedFiles: 1,
+        digest: null,
+      },
+      branch: "pipeheal/demo-1",
+      commitSha: "c0de".repeat(10),
+      prNumber: 1,
+      prUrl: "https://github.com/pipeheal-demo/demo-node/pull/1",
+      draft: false,
+      outcome: "MERGED",
+      finishedAt: new Date(),
+    },
+  });
+  const turn = (inputTokens: number, outputTokens: number) => ({
+    model: "qwen3:14b",
+    promptVersion: "heal-v2",
+    inputTokens,
+    outputTokens,
+    durationMs: 21_000,
+  });
+  const events: Pick<Prisma.AgentEventCreateManyInput, "stepSeq" | "type" | "payload">[] = [
+    {
+      stepSeq: 1,
+      type: "INFO",
+      payload: {
+        kind: "start",
+        reproduced: true,
+        check: { name: "typecheck", exitCode: 2, output: "error TS2305" },
+      },
+    },
+    { stepSeq: 1, type: "MODEL_CALL", payload: turn(1_900, 420) },
+    {
+      stepSeq: 1,
+      type: "TOOL_CALL",
+      payload: { callId: "s1c1", tool: "apply_edit", path: "src/cart.ts" },
+    },
+    {
+      stepSeq: 2,
+      type: "TOOL_RESULT",
+      payload: { callId: "s1c1", ok: true, output: diff, truncated: false },
+    },
+    { stepSeq: 2, type: "POLICY_CHECK", payload: { callId: "s1c1", violations: [] } },
+    { stepSeq: 2, type: "MODEL_CALL", payload: turn(2_300, 310) },
+    { stepSeq: 3, type: "INFO", payload: { kind: "submission", files: 1, deleted: 0 } },
+  ];
+  await tx.agentEvent.createMany({
+    data: events.map((event, index) => ({
+      ...event,
+      orgId,
+      attemptId: attempt.id,
+      seq: index + 1,
+    })),
+    skipDuplicates: true,
   });
 }

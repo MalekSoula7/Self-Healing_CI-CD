@@ -546,6 +546,44 @@ function buildOrgScope(ctx: ScopeContext) {
           ? null
           : db.pipelineFailure.findFirst({ where: { id, orgId }, include: FAILURE_WITH_RUNS });
       },
+
+      /**
+       * A failure's healing attempts with their timelines, oldest first (SPEC §11): what a member
+       * may see, so never the session's hash or the uploaded files.
+       */
+      async timeline(failureId: string) {
+        const id = parseId(failureId);
+        if (id === null) return [];
+        return db.healAttempt.findMany({
+          where: { orgId, failureId: id },
+          orderBy: { attemptNo: "asc" },
+          take: 10,
+          select: {
+            id: true,
+            attemptNo: true,
+            status: true,
+            retryOfId: true,
+            targetSha: true,
+            failingCheck: true,
+            iterations: true,
+            endReason: true,
+            fix: true,
+            validation: true,
+            commitSha: true,
+            prNumber: true,
+            prUrl: true,
+            draft: true,
+            outcome: true,
+            createdAt: true,
+            finishedAt: true,
+            events: {
+              orderBy: { seq: "asc" },
+              take: 500,
+              select: { stepSeq: true, type: true, payload: true },
+            },
+          },
+        });
+      },
     },
 
     members: {

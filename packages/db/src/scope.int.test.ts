@@ -641,6 +641,13 @@ const crossOrgCases: Record<string, () => Promise<void>> = {
     await expect(a.asAdmin.failures.get(b.failure.id)).resolves.toBeNull();
     await expect(a.system.failures.get(b.failure.id)).resolves.toBeNull();
   },
+  "failures.timeline": async () => {
+    await expect(a.asAdmin.failures.timeline(b.failure.id)).resolves.toEqual([]);
+    await expect(a.system.failures.timeline(b.failure.id)).resolves.toEqual([]);
+    const own = await b.system.failures.timeline(b.failure.id);
+    expect(own.length).toBeGreaterThan(0);
+    expect(Object.keys(own[0] ?? {})).not.toContain("sessionTokenHash");
+  },
   "failures.modelCallCount": async () => {
     await a.system.failures.recordModelCall(a.failure.id, modelCall());
     await expect(a.system.failures.modelCallCount(a.failure.id)).resolves.toBe(1);
@@ -788,6 +795,7 @@ const readOnlyHelpers = [
   "workflows.listForRepo",
   "failures.list",
   "failures.get",
+  "failures.timeline",
   "failures.findBySha",
   "failures.modelCallCount",
   "members.list",

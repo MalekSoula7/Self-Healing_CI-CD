@@ -9,8 +9,8 @@ export default async function OrgLayout({ children, params }: LayoutProps<"/[org
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-8 px-6 py-10">
-      <header className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-6">
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
           <Link href={`/${scope.org.slug}`} className="text-lg font-semibold">
             {scope.org.login}
           </Link>
