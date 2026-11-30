@@ -19,9 +19,19 @@ export interface HealRuleLines {
   repoFile: string[];
 }
 
-/** Globs come from policy layers, `.pipeheal.yml` included: shown sanitized. */
-const globs = (list: readonly string[]) =>
-  list.map((glob) => oneLineUntrusted(glob, 200)).join(", ");
+/**
+ * Globs come from policy layers, `.pipeheal.yml` included: shown sanitized. One with spaces could
+ * be a sentence aimed at the model, from anyone who can push: it is only counted (P5.8 L5). The
+ * policy engine enforces every glob either way.
+ */
+function globs(list: readonly string[]): string {
+  const shown = list.filter((glob) => !/\s/.test(glob));
+  const text = shown.map((glob) => oneLineUntrusted(glob, 200)).join(", ");
+  const hidden = list.length - shown.length;
+  if (hidden === 0) return text;
+  const more = `${String(hidden)} more pattern${hidden === 1 ? "" : "s"} (enforced, not shown)`;
+  return shown.length === 0 ? more : `${text}, and ${more}`;
+}
 
 /** The effective policy as the model reads it. */
 export function healRuleLines(policy: EffectivePolicy): HealRuleLines {

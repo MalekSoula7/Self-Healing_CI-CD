@@ -238,7 +238,9 @@ export async function loadHealInputs(
 ): Promise<HealInputs | null> {
   const system = await forSystem(db, orgId, "heal");
   const attempt = await system.attempts.brief(attemptId);
-  if (attempt?.sessionOpenedAt == null) return null;
+  // Only a running attempt: one that ended (failed, contested, superseded) gets no more of the
+  // model, whatever is still queued for it (P5.8 L4).
+  if (attempt?.status !== "RUNNING" || attempt.sessionOpenedAt === null) return null;
   const { failure } = attempt;
   const { repo } = failure;
   const commands = attemptCommandsSchema.safeParse(repo.commands);

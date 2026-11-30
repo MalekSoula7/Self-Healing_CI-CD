@@ -111,6 +111,8 @@ describe("writable paths on Windows and macOS checkouts", () => {
     "vendor/lib/.GIT/config",
     "vendor/GIT~1/config",
     ".gitmodules",
+    ".gitattributes",
+    "src/.GitAttributes",
     "sub/.GitModules",
     ".git\u200c/config",
     "src/a\u200d.ts",
@@ -133,7 +135,7 @@ describe("writable paths on Windows and macOS checkouts", () => {
     "src/console.ts",
     "docs/git-guide.md",
     ".gitignore",
-    ".gitattributes",
+    "docs/gitattributes.md",
   ])("accepts %s", (path) => {
     expect(() => {
       assertWritablePath(path);

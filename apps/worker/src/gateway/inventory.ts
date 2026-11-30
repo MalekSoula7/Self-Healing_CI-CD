@@ -2,6 +2,7 @@
 // itself (packages/policy's parseJunit, which refuses anything it can't read whole) and stores the
 // inventory, never the XML. At step 1 it is the attempt's baseline; with the submission, the
 // inventory after the fix (P5.1).
+import { redactLog } from "@pipeheal/agent-core";
 import type { TestInventoryRecord } from "@pipeheal/db";
 import {
   MAX_TESTS,
@@ -10,6 +11,23 @@ import {
   testCount,
   type TestInventory,
 } from "@pipeheal/policy";
+
+/** The stored cap on a test's ID (testInventoryRecordSchema's). */
+const MAX_STORED_ID = 1_100;
+
+/**
+ * Test names are customer content: redacted before storage, the same way for the baseline and the
+ * run after the fix, so they still compare (P5.8 L6). Names that become equal pool their outcomes.
+ */
+function redactedTests(inventory: TestInventory) {
+  type Outcomes = Extract<TestInventoryRecord, { available: true }>["tests"][number][1];
+  const tests = new Map<string, Outcomes>();
+  for (const [id, outcomes] of inventory.tests) {
+    const safe = redactLog(id).text.slice(0, MAX_STORED_ID);
+    tests.set(safe, [...(tests.get(safe) ?? []), ...outcomes]);
+  }
+  return [...tests];
+}
 
 /** The reports' tests merged into one inventory, or why there is none. */
 export function inventoryRecord(
@@ -31,10 +49,7 @@ export function inventoryRecord(
   if (testCount(merged) > maxTests) {
     return { available: false, reason: "the reports hold too many tests" };
   }
-  return {
-    available: true,
-    tests: [...merged.tests].map(([id, outcomes]) => [id, [...outcomes]]),
-  };
+  return { available: true, tests: redactedTests(merged) };
 }
 
 /** A stored inventory, back in packages/policy's shape; null when there was none. */

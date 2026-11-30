@@ -250,3 +250,31 @@ describe("attempts.recordDispatch", () => {
     await expect(system.attempts.recordDispatch(attempt.id, 0n)).rejects.toThrow();
   });
 });
+
+describe("runnerSessions.contest after the loop ended (P5.8 L1)", () => {
+  it.each(["AWAITING_SUBMISSION", "VALIDATING", "VALIDATED"] as const)(
+    "fails a %s attempt, so no pull request opens for it",
+    async (status) => {
+      const { ref } = await dispatched();
+      await sessions.open(ref, {
+        tokenHash: randomUUID().replaceAll("-", "").repeat(2),
+        now: new Date(),
+      });
+      await db.healAttempt.update({ where: { id: ref.attemptId }, data: { status } });
+
+      await expect(sessions.contest(ref, { now: new Date(), reason: "x" })).resolves.toBe(true);
+
+      await expect(sessions.find(ref)).resolves.toMatchObject({
+        status: "FAILED",
+        sessionTokenHash: null,
+      });
+    },
+  );
+
+  it.each(["PUBLISHING", "PR_OPENED"] as const)("leaves a %s attempt alone", async (status) => {
+    const { ref } = await dispatched();
+    await db.healAttempt.update({ where: { id: ref.attemptId }, data: { status } });
+
+    await expect(sessions.contest(ref, { now: new Date(), reason: "x" })).resolves.toBe(false);
+  });
+});

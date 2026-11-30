@@ -47,6 +47,8 @@ export function repoPathProblem(path: string): string | null {
  * - never under `.github/` (INV-GITHUB-DIR; GitHub itself only blocks `.github/workflows/` for
  *   Apps without the Workflows permission), including its Windows 8.3 alias `GITHUB~1`;
  * - never a `.git` directory or `.gitmodules` file, at any depth;
+ * - never a `.gitattributes` file, at any depth: it can mark the fix's own files as binary or
+ *   generated, hiding what changed from whoever reviews the pull request (P5.8 M2);
  * - no name Windows can't check out (reserved names, trailing dot or space, `<>:"|?*`), and no
  *   code point macOS ignores.
  * Compared case-insensitively: Windows and macOS checkouts are case-insensitive.
@@ -66,6 +68,7 @@ export function writablePathProblem(path: string): string | null {
   }
   for (const segment of segments) {
     if (GIT_NAME.test(segment)) return "the App never writes .git or .gitmodules";
+    if (canonicalPath(segment) === ".gitattributes") return "the App never writes .gitattributes";
     // A Windows 8.3 short name (`ENV~1`, `TERRAF~1`) can alias another file or directory.
     if (/~\d+(\.[^.]*)?$/.test(segment)) {
       return "the path can't be checked out safely on Windows or macOS";

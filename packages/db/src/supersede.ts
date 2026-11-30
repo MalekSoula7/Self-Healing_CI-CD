@@ -1,11 +1,12 @@
 // One active heal per repository and branch (SPEC §9.1, P5.5): when the branch's newest commit
 // fails and is about to be healed, older failures there are moot, because the code moved on. Their
 // heals end unless a pull request is open or being opened: that one is a person's to judge.
-// Called inside the dispatch claim's transaction, so nothing ends unless the new heal starts.
+// Nothing ends before the new heal's runner is dispatched (P5.8 L2): until then the claim only
+// stops counting them, and their publish waits.
 import { auditTarget, writeAudit, type Actor } from "./audit";
 import type { Prisma } from "./generated/prisma/client";
 import type { AttemptStatus } from "./generated/prisma/enums";
-import { endedFailureStatus } from "./retries";
+import { endedFailureStatus } from "./ended";
 
 export const SUPERSEDED_REASON = "superseded by a newer failure on the branch";
 
@@ -31,6 +32,16 @@ export function olderOnBranch(failure: {
     headBranch: failure.headBranch,
     createdAt: { lt: failure.createdAt },
   };
+}
+
+/** The newer failures of the same branch: recorded after this one. */
+export function newerOnBranch(failure: {
+  id: string;
+  repoId: string;
+  headBranch: string;
+  createdAt: Date;
+}): Prisma.PipelineFailureWhereInput {
+  return { ...olderOnBranch(failure), createdAt: { gt: failure.createdAt } };
 }
 
 export async function supersedeOlder(

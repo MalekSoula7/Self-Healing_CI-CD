@@ -5,8 +5,8 @@
 // - It waits while a flaky re-run of ours hasn't reported (the re-run's result triggers triage,
 //   the flaky check and this job again; a re-run that never reports is the §2.2 reconciler's).
 // - Only a branch that still exists is healed (not a tag or a merge queue's), and its newest code
-//   wins (§9.1): a failure on the tip ends older heals there that have no pull request, in the
-//   claim; an older one steps aside when the tip's failure is being healed.
+//   wins (§9.1): a failure on the tip ends older heals there that have no pull request, once its
+//   healer run is dispatched; an older one steps aside when the tip's failure is being healed.
 // - Caps (D18) are checked by the database claim, atomically with creating the attempt. A busy
 //   repository (an attempt in flight) makes the job wait and look again.
 // - The dispatch call is never retried: not knowing whether GitHub started a run, the attempt
@@ -121,7 +121,20 @@ export async function dispatchFailure(
     log.info({ reason: claim.reason }, "failure not dispatched");
     return "capped";
   }
-  return startHealerRun(githubApp, system, repo, target.installationId, claim.attempt, log);
+  const { attempt } = claim;
+  const started = await startHealerRun(
+    githubApp,
+    system,
+    repo,
+    target.installationId,
+    attempt,
+    log,
+  );
+  // Only a heal that started ends the older ones (P5.8 L2).
+  if (started === "dispatched" && tip === failure.headSha) {
+    await system.attempts.supersedeFor(attempt.id);
+  }
+  return started;
 }
 
 /**

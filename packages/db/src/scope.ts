@@ -9,10 +9,11 @@ import { policyLayerSchema, type PolicyLayer } from "@pipeheal/policy";
 import { z } from "zod";
 import { attemptSteps } from "./attempt-steps";
 import { attemptRecovery } from "./reconciliation";
-import { attemptRetries, endedFailureStatus, inFlightIn } from "./retries";
+import { endedFailureStatus } from "./ended";
+import { attemptRetries, inFlightIn } from "./retries";
 import { attemptVerification } from "./verification";
 import { retrySerialization } from "./serialization";
-import { SUPERSEDABLE, olderOnBranch, supersedeOlder } from "./supersede";
+import { SUPERSEDABLE, newerOnBranch, olderOnBranch, supersedeOlder } from "./supersede";
 import { auditChanges, auditTarget, writeAudit, type Actor } from "./audit";
 import type { Db } from "./client";
 import { ConflictError, ForbiddenError, NotFoundError } from "./errors";
@@ -701,8 +702,8 @@ function buildSystemScope(ctx: ScopeContext) {
               ) {
                 return { outcome: "not_ready" as const, status: failure.status };
               }
-              // One heal per repository (D18). Older heals of the same branch that this claim
-              // supersedes don't hold it (P5.5).
+              // One heal per repository (D18). Older heals of the same branch that this one will
+              // supersede (`supersedeFor`) don't hold it (P5.5).
               const older =
                 data.supersede && failure.headBranch !== null
                   ? olderOnBranch({ ...failure, headBranch: failure.headBranch })
@@ -751,7 +752,6 @@ function buildSystemScope(ctx: ScopeContext) {
                 where: { id: failure.id },
                 data: { status: "HEALING" },
               });
-              if (older !== null) await supersedeOlder(tx, orgId, actor, older);
               await writeAudit(tx, orgId, actor, {
                 action: "attempt.dispatched",
                 target: auditTarget("attempt", attempt.id),
@@ -766,6 +766,26 @@ function buildSystemScope(ctx: ScopeContext) {
             { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
           ),
         );
+      },
+
+      /**
+       * Ends the older heals of an attempt's branch (SPEC §9.1, P5.5). Called once the attempt's
+       * healer run is dispatched, so a dispatch that failed ends nothing (P5.8 L2).
+       */
+      async supersedeFor(attemptId: string) {
+        const id = requireId(attemptId, "attempt");
+        await db.$transaction(async (tx) => {
+          const attempt = await tx.healAttempt.findFirst({
+            where: { id, orgId },
+            include: { failure: true },
+          });
+          if (attempt === null) throw new NotFoundError("attempt not found");
+          const { headBranch } = attempt.failure;
+          const alive = [...SUPERSEDABLE, "PUBLISHING", "PR_OPENED"].includes(attempt.status);
+          if (!alive || headBranch === null) return;
+          const older = olderOnBranch({ ...attempt.failure, headBranch });
+          await supersedeOlder(tx, orgId, actor, older);
+        });
       },
 
       /**
@@ -909,14 +929,27 @@ function buildSystemScope(ctx: ScopeContext) {
       /**
        * Claims a VALIDATED attempt for its pull request (P5.2c), naming its `pipeheal/*` branch.
        * Compare-and-set: one job only ever writes, and a retried job finds it PUBLISHING and
-       * stops, rather than commit or open a PR twice. Returns whether this call claimed it.
+       * stops, rather than commit or open a PR twice. Refused while a newer failure of the branch
+       * is being healed (P5.8 L2): the reconciler queues it again, if that heal doesn't start.
+       * Returns whether this call claimed it.
        */
       async claimPublish(attemptId: string, branch: string) {
         const id = requireId(attemptId, "attempt");
         const name = healBranchSchema.parse(branch);
         return db.$transaction(async (tx) => {
-          const attempt = await tx.healAttempt.findFirst({ where: { id, orgId } });
+          const attempt = await tx.healAttempt.findFirst({
+            where: { id, orgId },
+            include: { failure: true },
+          });
           if (attempt === null) throw new NotFoundError("attempt not found");
+          const { repoId, headBranch } = attempt.failure;
+          if (headBranch !== null) {
+            const newer = newerOnBranch({ ...attempt.failure, headBranch });
+            const pending = await tx.healAttempt.count({
+              where: { AND: [inFlightIn(orgId, repoId, Date.now()), { failure: { is: newer } }] },
+            });
+            if (pending > 0) return false;
+          }
           const { count } = await tx.healAttempt.updateMany({
             where: { id, orgId, status: "VALIDATED" },
             data: { status: "PUBLISHING", branch: name },

@@ -4,7 +4,7 @@
 // then the full static policy runs on those changes, the tests after the fix are compared with
 // the baseline, and the checks the runner reports must have passed.
 import { createHash } from "node:crypto";
-import type { JudgeOutcome } from "@pipeheal/agent-core";
+import { redactLog, type JudgeOutcome } from "@pipeheal/agent-core";
 import type { SubmissionValidation, TestInventoryRecord } from "@pipeheal/db";
 import type { FileAtRef } from "@pipeheal/github";
 import {
@@ -103,7 +103,8 @@ export function submissionDigest(targetSha: string, files: Submission["files"]):
 function violationRecord(violation: Violation) {
   return {
     ruleId: violation.ruleId.slice(0, 100),
-    message: violation.message.slice(0, 1_000),
+    // A message can quote the change: redacted like everything stored (P5.8 L6).
+    message: redactLog(violation.message).text.slice(0, 1_000),
     path: violation.path?.slice(0, 4_096) ?? null,
   };
 }

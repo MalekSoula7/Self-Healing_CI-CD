@@ -103,3 +103,15 @@ describe("loadHealInputs for a retry (P5.3d)", () => {
     expect(inputs?.brief).toMatchObject({ previousFix: true, jobs: feedback });
   });
 });
+
+describe("loadHealInputs for an ended attempt (P5.8 L4)", () => {
+  it.each(["FAILED", "VALIDATING", "REJECTED"] as const)(
+    "has nothing for a %s attempt, so no model call is made",
+    async (status) => {
+      const { orgId, attemptId } = await attempt({ open: true });
+      await db.healAttempt.update({ where: { id: attemptId }, data: { status } });
+
+      await expect(loadHealInputs(db, orgId, attemptId)).resolves.toBeNull();
+    },
+  );
+});

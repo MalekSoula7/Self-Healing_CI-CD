@@ -61,3 +61,15 @@ describe("inventoryOf", () => {
     expect(inventoryOf({ available: false, reason: "x" })).toBeNull();
   });
 });
+
+describe("inventoryRecord and secrets (P5.8 L6)", () => {
+  it("redacts a secret in a test's name, the same way every time", () => {
+    const token = `ghp_${"a1B2".repeat(9)}`;
+    const cases = report(`<testcase classname="auth" name="accepts ${token}"/>`);
+
+    const record = inventoryRecord([cases]);
+
+    expect(JSON.stringify(record)).not.toContain(token);
+    expect(inventoryRecord([cases])).toEqual(record);
+  });
+});

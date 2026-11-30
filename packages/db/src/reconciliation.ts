@@ -7,7 +7,7 @@ import type { Db } from "./client";
 import { NotFoundError } from "./errors";
 import type { AttemptStatus, FailureStatus } from "./generated/prisma/enums";
 import { idSchema } from "./inputs";
-import { endedFailureStatus } from "./retries";
+import { endedFailureStatus } from "./ended";
 import { DISPATCH_TIMEOUT_MS } from "./runner-sessions";
 
 const minutes = (count: number) => count * 60_000;

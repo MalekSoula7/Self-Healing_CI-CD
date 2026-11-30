@@ -458,6 +458,9 @@ const crossOrgCases: Record<string, () => Promise<void>> = {
   "attempts.chain": async () => {
     await expect(a.system.attempts.chain(bAttemptId)).resolves.toBeNull();
   },
+  "attempts.supersedeFor": async () => {
+    await expect(a.system.attempts.supersedeFor(bAttemptId)).rejects.toThrow(NotFoundError);
+  },
   "attempts.recordOutcome": async () => {
     const before = await db.healAttempt.findUniqueOrThrow({ where: { id: bAttemptId } });
     await db.healAttempt.update({
@@ -1312,6 +1315,48 @@ const auditCases: Record<string, () => Promise<Record<string, unknown>[]>> = {
         target: `attempt:${attempt.id}`,
         metadata: { number: 4242, outcome: "merged" },
       },
+    ];
+  },
+  "attempts.supersedeFor": async () => {
+    const older = await a.system.failures.recordFailedRun(a.repo.id, {
+      headSha: "1".repeat(40),
+      headBranch: "supersede-audit",
+      runId: 880_001n,
+      runAttempt: 1,
+      workflowId: 11n,
+      workflowName: "CI",
+      workflowPath: ".github/workflows/ci.yml",
+      conclusion: "failure",
+      htmlUrl: null,
+      jobs: [],
+    });
+    await db.pipelineFailure.update({
+      where: { id: older.failure.id },
+      data: { createdAt: new Date(Date.now() - 60_000) },
+    });
+    const newer = await a.system.failures.recordFailedRun(a.repo.id, {
+      headSha: "2".repeat(40),
+      headBranch: "supersede-audit",
+      runId: 880_002n,
+      runAttempt: 1,
+      workflowId: 11n,
+      workflowName: "CI",
+      workflowPath: ".github/workflows/ci.yml",
+      conclusion: "failure",
+      htmlUrl: null,
+      jobs: [],
+    });
+    const attempt = await a.system.attempts.create({
+      failureId: newer.failure.id,
+      targetSha: "2".repeat(40),
+      failingCheck: "test",
+    });
+    await a.system.attempts.supersedeFor(attempt.id);
+    return [
+      { actorType: "SYSTEM", action: "failure.detected" },
+      { actorType: "SYSTEM", action: "failure.detected" },
+      { actorType: "SYSTEM", action: "attempt.dispatched", target: `attempt:${attempt.id}` },
+      { actorType: "SYSTEM", action: "failure.settled", target: `failure:${older.failure.id}` },
     ];
   },
   "attempts.settleFailure": async () => {

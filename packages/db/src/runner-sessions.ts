@@ -5,6 +5,8 @@
 import { z } from "zod";
 import { auditTarget, writeAudit, type Actor } from "./audit";
 import type { Db } from "./client";
+import { endedFailureStatus } from "./ended";
+import type { AttemptStatus } from "./generated/prisma/enums";
 import { githubIdSchema } from "./inputs";
 
 /** How long a session lasts (SPEC §5.4). */
@@ -59,6 +61,9 @@ const ATTEMPT_FOR_SESSION = {
     },
   },
 } as const;
+
+/** Attempts a contested session still ends: nothing of theirs is being written to GitHub yet. */
+const CONTESTABLE: AttemptStatus[] = ["RUNNING", "AWAITING_SUBMISSION", "VALIDATING", "VALIDATED"];
 
 /** `component` names the caller in the audit log (e.g. "gateway"). */
 export function runnerSessions(db: Db, component: string) {
@@ -165,8 +170,9 @@ export function runnerSessions(db: Db, component: string) {
     /**
      * A token from the attempt's own dispatched run asked for a session the attempt already has.
      * heal-action exchanges once, so something else in that job (a setup step, code under test)
-     * got there first or is trying now. The attempt fails and its session is revoked, so neither
-     * party keeps it. Returns whether a running attempt was stopped.
+     * got there first or is trying now. Whatever it did can't be told from the healer's work, so
+     * the attempt fails and its session is revoked, also after the loop ended, as long as no pull
+     * request is being written (P5.8 L1). Returns whether an attempt was stopped.
      */
     async contest(ref: SessionRef, input: z.input<typeof contestSchema>) {
       const parsedRef = sessionRefSchema.parse(ref);
@@ -174,19 +180,33 @@ export function runnerSessions(db: Db, component: string) {
       return db.$transaction(async (tx) => {
         const attempt = await tx.healAttempt.findFirst({
           where: signedAttempt(parsedRef),
-          select: { id: true, orgId: true },
+          select: { id: true, orgId: true, failureId: true, attemptNo: true, retryOfId: true },
         });
         if (attempt === null) return false;
         const { count } = await tx.healAttempt.updateMany({
-          where: { id: attempt.id, orgId: attempt.orgId, status: "RUNNING" },
+          where: { id: attempt.id, orgId: attempt.orgId, status: { in: CONTESTABLE } },
           data: {
             status: "FAILED",
+            endReason: "a second healer session was asked for",
             sessionTokenHash: null,
             sessionExpiresAt: now,
             finishedAt: now,
           },
         });
         if (count === 0) return false;
+        const newer = await tx.healAttempt.count({
+          where: {
+            orgId: attempt.orgId,
+            failureId: attempt.failureId,
+            attemptNo: { gt: attempt.attemptNo },
+          },
+        });
+        if (newer === 0) {
+          await tx.pipelineFailure.updateMany({
+            where: { id: attempt.failureId, orgId: attempt.orgId, status: "HEALING" },
+            data: { status: await endedFailureStatus(tx, attempt, "FAILED") },
+          });
+        }
         await writeAudit(tx, attempt.orgId, actor, {
           action: "attempt.session_contested",
           target: auditTarget("attempt", attempt.id),

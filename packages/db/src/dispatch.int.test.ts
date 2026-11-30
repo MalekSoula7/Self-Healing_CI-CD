@@ -256,7 +256,7 @@ describe("failures.settle", () => {
 
 describe("attempts.claimDispatch superseding older heals (P5.5)", () => {
   const REASON = "superseded by a newer failure on the branch";
-  const claimNewer = (t: Awaited<ReturnType<typeof tenant>>, failureId: string, perDay = 20) =>
+  const claimOnly = (t: Awaited<ReturnType<typeof tenant>>, failureId: string, perDay = 20) =>
     t.system.attempts.claimDispatch({
       failureId,
       failingCheck: "test",
@@ -264,6 +264,16 @@ describe("attempts.claimDispatch superseding older heals (P5.5)", () => {
       maxAttemptsPerDay: perDay,
       supersede: true,
     });
+  /** The claim, then what the dispatcher does once the healer run started. */
+  const claimNewer = async (
+    t: Awaited<ReturnType<typeof tenant>>,
+    failureId: string,
+    perDay = 20,
+  ) => {
+    const result = await claimOnly(t, failureId, perDay);
+    if (result.outcome === "created") await t.system.attempts.supersedeFor(result.attempt.id);
+    return result;
+  };
 
   /** An older failure with an attempt in `status`, then a newer triaged one on the branch. */
   async function olderThenNewer(status: "RUNNING" | "VALIDATED" | "PUBLISHING" | "PR_OPENED") {
@@ -364,6 +374,35 @@ describe("attempts.claimDispatch superseding older heals (P5.5)", () => {
     for (const id of [later.id, elsewhere.id, branch.id]) {
       expect((await t.system.failures.get(id))?.status).toBe("TRIAGED");
     }
+  });
+
+  it("ends nothing at the claim, and nothing at all if the dispatch fails", async () => {
+    const f = await olderThenNewer("RUNNING");
+    const result = await claimOnly(f, f.newer.id);
+    if (result.outcome !== "created") throw new Error("test setup: not claimed");
+    expect((await f.state()).attempt.status).toBe("RUNNING");
+
+    await f.system.attempts.failDispatch(result.attempt.id, {
+      reason: "x",
+      failureStatus: "FAILED",
+    });
+    await f.system.attempts.supersedeFor(result.attempt.id);
+
+    expect((await f.state()).attempt.status).toBe("RUNNING");
+  });
+
+  it("holds an older publish back while the newer heal is pending", async () => {
+    const f = await olderThenNewer("VALIDATED");
+    const olderId = (await f.state()).attempt.id;
+    const result = await claimOnly(f, f.newer.id);
+    if (result.outcome !== "created") throw new Error("test setup: not claimed");
+
+    await expect(f.system.attempts.claimPublish(olderId, "pipeheal/old-1")).resolves.toBe(false);
+    await f.system.attempts.failDispatch(result.attempt.id, {
+      reason: "x",
+      failureStatus: "FAILED",
+    });
+    await expect(f.system.attempts.claimPublish(olderId, "pipeheal/old-1")).resolves.toBe(true);
   });
 
   it("hands a superseded retry's failure to a person: its pull request is open", async () => {

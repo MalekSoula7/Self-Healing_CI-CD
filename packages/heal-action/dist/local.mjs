@@ -19712,6 +19712,7 @@ function writablePathProblem(path) {
   }
   for (const segment of segments) {
     if (GIT_NAME.test(segment)) return "the App never writes .git or .gitmodules";
+    if (canonicalPath(segment) === ".gitattributes") return "the App never writes .gitattributes";
     if (/~\d+(\.[^.]*)?$/.test(segment)) {
       return "the path can't be checked out safely on Windows or macOS";
     }
