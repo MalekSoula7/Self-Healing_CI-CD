@@ -47,7 +47,7 @@ When a failure can't or shouldn't be fixed by a code change (infrastructure, mis
 GitHub does not redeliver failed webhook deliveries on its own, and every waiting state can hang. The `maintenance` queue runs a periodic reconciler:
 - It lists failed deliveries with the App webhook deliveries API (`GET /app/hook/deliveries`) and redelivers them (`POST /app/hook/deliveries/{id}/attempts`). Delivery-ID idempotency makes this safe: a redelivery of an already processed delivery is acknowledged and dropped.
 - A delivery we accepted (2xx) but whose processing the worker gave up on never shows as failed at GitHub. Redelivering it (GitHub's "Redeliver" button, for now) reruns it: the webhook route retries its failed job with fresh attempts, or re-enqueues it if the job was pruned, and leaves a job still in progress alone (P1 checkpoint follow-up). Processors are idempotent. The reconciler finds these automatically (unprocessed `WebhookDelivery` rows with an `error`, §2.6).
-- Automatic redelivery covers `workflow_run` only: processing it re-reads GitHub, so a late copy is harmless. Installation events change state in order, so they are redelivered by hand until their processors read the current state (§15).
+- Automatic redelivery covers `workflow_run` and `pull_request` only: processing them re-reads GitHub, so a late copy is harmless. Installation events change state in order, so they are redelivered by hand until their processors read the current state (§15).
 - It enforces a timeout on every non-terminal state. Defaults (tune later):
 
 | State | Timeout | Then |
@@ -87,7 +87,7 @@ GitHub does not redeliver failed webhook deliveries on its own, and every waitin
 | `HEALING` failure whose newest attempt ended | next sweep | `NEEDS_HUMAN`, `NOT_REPRODUCIBLE` or `FAILED` |
 | Flaky re-run with no report | 6 h | `SKIPPED` |
 
-**Redelivery** runs after the sweep: `workflow_run` events from the last 24 hours that never got a 2xx, or that the worker gave up on. At most 5 attempts per event, after gaps of 10 min, 30 min, 2 h and 6 h, and at most 50 per sweep.
+**Redelivery** runs after the sweep: `workflow_run` and `pull_request` events (CI results first) from the last 24 hours that never got a 2xx, or that the worker gave up on. At most 5 attempts per event, after gaps of 10 min, 30 min, 2 h and 6 h, and at most 50 per sweep.
 
 **The retry (P5.3d).** After the first red answer, a second heal starts when `HEAL_DISPATCH` is on, attempts remain, and the new failure passes the same gates as a first dispatch (category from the new logs by heuristics only, branch and workflow scope, setup).
 - **Claim.** Same caps and one-attempt-per-repository rule. The attempt targets PipeHeal's commit, and the failure is `HEALING` again. A busy repository or a reached cap leaves it to a person.
@@ -96,6 +96,12 @@ GitHub does not redeliver failed webhook deliveries on its own, and every waitin
 - **Publish.** One more commit on the same branch, never forced, only while the branch and the open PR sit on the failed commit. Refused when the earlier fix passed meanwhile, or when this fix needs a draft and the PR is ready for review. A comment lists what was pushed.
 - **Verification.** What failed on PipeHeal's earlier commits must also run and pass.
 - **Ending without a commit** leaves the failure `NEEDS_HUMAN`, or `VERIFIED` if the earlier fix passed meanwhile.
+
+### 2.7 Outcomes, in code (P5.4)
+
+- A `pull_request` `closed` or `reopened` event on a `pipeheal/*` branch of the repository itself (never a fork's) re-reads the pull request, and records `MERGED`, `CLOSED` or open on every attempt that shares its number and branch.
+- A merge is final. A read older, by GitHub's `updated_at`, than one already recorded changes nothing. `closedAt` is GitHub's `closed_at`.
+- A pull request still without an outcome is read again every 6 hours for 30 days, since its event can be lost: closed while publishing or while the repository was disabled, or never delivered.
 
 ### 2.5 The pull request, in code (P5.2)
 
@@ -798,6 +804,9 @@ Raised in the 2026-09-27 alignment, to decide in the phase named:
 - **Phase 3 (resolved, D13):** org defaults are split from org guardrails (§8.1); every field has a merge rule (§8.4).
 - **Resolved (D14), was CHECKPOINT 3 from the P3.6 red team:** rules no stated rule covers, each cheap and statically checkable, to add or not: tautological assertions (`expect(true).toBe(true)`, `assert True`, tuple asserts); assertions inside `try/catch` or `except AssertionError`; unawaited `.resolves`/`.rejects`; retry settings (`jest.retryTimes`, `{ retry }`); mocking the module under test; in source, test-environment detection (`VITEST`, `"pytest" in sys.modules`), empty `catch {}`/`except: pass`, test-framework monkeypatching or pytest hooks, `as any`/`as unknown as`, warning filters; imports of packages no manifest declares. Decided in D14: the tricks above become rules, except mocking the module under test and undeclared imports (later, server side); packed lines count as several; doctests count as tests; edits under file-wide suppressions open a draft PR. Still open: checking that a lockfile only moves the bumped packages (Phase 4; the default `frozen` makes it rare).
 - **Phase 4 (from P3.6):** the server must refuse a path whose ancestor isn't a directory in the base tree (writing through a symlinked directory, or under an existing file); treat an empty JUnit baseline (the suite didn't compile) and a missing or zero-test report as "behavioral checks unavailable" or a failure; resolve protected configs' `extends` and local plugins.
+- **From P5.4 and its security review:**
+  - **What counts as a heal (L4, a product decision).** Someone with write access can push commits to PipeHeal's branch, or retarget the PR, before merging: it still records `MERGED`. For the north-star metric, also record whether the merged head was PipeHeal's commit and the base the failing branch.
+  - **A GitHub read per event (L5).** Any `pipeheal/*` pull request of the repository is read even when no attempt has its number.
 - **From P5.3d and its security review:**
   - **A ready PR and a draft-needing retry** is refused. Converting the PR to a draft (GraphQL) would let it through safely.
   - **A rewind during the push** is re-checked just before the ref update, which narrows the window but doesn't close it. GraphQL `createCommitOnBranch` with `expectedHeadOid` would.

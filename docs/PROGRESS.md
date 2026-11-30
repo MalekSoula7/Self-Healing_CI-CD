@@ -1277,3 +1277,12 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
 - **D20, D21 and D22 confirmed by Malek.** D20 is not built, so `HEAL_DISPATCH` stays off.
 - **P5.3 ticked.** Everything is tested against a mocked GitHub only; P5.7 is the first real run.
 
+## 2026-11-30 · D20 and P5.4 outcomes
+
+- **D20** (SPEC §5.3, §5.4): a session opens only when the token's `environment` is `pipeheal` and its `sub` names it. Healer template and warnings updated. **Not verified on real GitHub**, notably free-plan private repositories. Security review: no critical or high; M2 (check `sub` too) fixed, M1 (overstated protection) corrected in the spec, L3 recorded.
+- **P5.4** (SPEC §2.7, new): pull request outcomes from re-reading GitHub; `pull_request` deliveries are redelivered too. Migrations `pr_outcome`, `pr_updated_at`.
+  - Security review: no critical or high; M1 (lost outcomes) and L2, L3, L6 fixed; L4, L5 in SPEC §15.
+- **Real model:** a second `heal:local` run (heal-v2) again edited a test and hit the 10-iteration cap. The Ollama memory settings (flash attention, q8_0 KV cache) hadn't taken effect.
+- **Gate:** typecheck, lint, format, 2,565 tests. Timeouts under load showed up again after a reboot.
+- **Next:** P5.5.
+
