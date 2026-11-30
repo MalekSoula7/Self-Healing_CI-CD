@@ -22,6 +22,7 @@ import {
   type FailuresDeps,
   type FailuresQueue,
 } from "./failures";
+import { startHealerRun } from "./dispatch";
 import { MAX_MODEL_CALLS_PER_FAILURE, type FailureTarget } from "./triage";
 
 const db = createTestDb();
@@ -1405,6 +1406,47 @@ describe("dispatch job (P4.8)", () => {
       },
     ]);
     expect((await ready.system.failures.get(ready.target.failureId))?.status).toBe("HEALING");
+  });
+
+  it("keeps the new heal's run when ending the older heals fails (P5.8)", async () => {
+    const ready = await readyFailure();
+    mockDispatch(ready.repoFullName, () =>
+      HttpResponse.json({ workflow_run_id: 778, run_url: "x", html_url: "y" }),
+    );
+    const claim = await ready.system.attempts.claimDispatch({
+      failureId: ready.target.failureId,
+      failingCheck: "test",
+      maxAttemptsPerFailure: 2,
+      maxAttemptsPerDay: 20,
+    });
+    if (claim.outcome !== "created") throw new Error("test setup: not claimed");
+    const broken: typeof ready.system = {
+      ...ready.system,
+      attempts: {
+        ...ready.system.attempts,
+        recordDispatch: (id, runId, options) =>
+          options?.supersede === true
+            ? Promise.reject(new Error("the transaction timed out"))
+            : ready.system.attempts.recordDispatch(id, runId),
+      },
+    };
+    const { githubApp, logger } = deps().deps;
+    if (githubApp === null) throw new Error("test setup: no GitHub App");
+
+    await expect(
+      startHealerRun(
+        githubApp,
+        broken,
+        { fullName: ready.repoFullName, defaultBranch: "main" },
+        ready.target.installationId,
+        claim.attempt,
+        logger,
+        { supersede: true },
+      ),
+    ).resolves.toBe("dispatched");
+
+    const [attempt] = await attemptsOf(ready.target.failureId);
+    expect(attempt).toMatchObject({ status: "DISPATCHED", dispatchRunId: 778n });
   });
 
   it("starts no healer run while HEAL_DISPATCH is off, and still records the diagnosis", async () => {

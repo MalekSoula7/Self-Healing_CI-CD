@@ -116,7 +116,10 @@ async function main(): Promise<void> {
     }),
     logger,
   });
+  // Marks redacted test names. Without the App (development only) no session opens anyway.
+  const nameSecret = env.GITHUB_APP_PRIVATE_KEY ?? "pipeheal-development";
   registerStepRoutes(gateway, {
+    nameSecret,
     sessions: runnerSessions(db, "gateway"),
     attempts: async (orgId) => (await forSystem(db, orgId, "gateway")).attempts,
     maxIterations: async (session) => {
@@ -137,6 +140,7 @@ async function main(): Promise<void> {
     logger,
   });
   registerSubmissionRoute(gateway, {
+    nameSecret,
     sessions: runnerSessions(db, "gateway"),
     attempts: async (orgId) => (await forSystem(db, orgId, "gateway")).attempts,
     enqueueValidation: (job) => enqueueValidation(submissionsQueue, job),

@@ -94,6 +94,7 @@ async function gateway({ answers = [], hold, slowAuth }: Options = {}) {
   const queued: TurnJob[] = [];
   const app = await buildGateway({ logger });
   const state = registerStepRoutes(app, {
+    nameSecret: "test-secret",
     sessions:
       slowAuth === undefined
         ? sessions

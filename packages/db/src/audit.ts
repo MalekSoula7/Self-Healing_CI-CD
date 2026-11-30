@@ -49,18 +49,28 @@ export function auditChanges(
   return changes;
 }
 
+const row = (orgId: string, actor: Actor, entry: AuditEntry) => ({
+  orgId,
+  actorType: actor.type,
+  actorId: actor.type === "USER" ? actor.userId : actor.component,
+  ...entry,
+});
+
 export async function writeAudit(
   tx: Prisma.TransactionClient,
   orgId: string,
   actor: Actor,
   entry: AuditEntry,
 ): Promise<void> {
-  await tx.auditLog.create({
-    data: {
-      orgId,
-      actorType: actor.type,
-      actorId: actor.type === "USER" ? actor.userId : actor.component,
-      ...entry,
-    },
-  });
+  await tx.auditLog.create({ data: row(orgId, actor, entry) });
+}
+
+/** Several entries in one statement, for a change made to many rows at once. */
+export async function writeAudits(
+  tx: Prisma.TransactionClient,
+  orgId: string,
+  actor: Actor,
+  entries: readonly AuditEntry[],
+): Promise<void> {
+  await tx.auditLog.createMany({ data: entries.map((entry) => row(orgId, actor, entry)) });
 }

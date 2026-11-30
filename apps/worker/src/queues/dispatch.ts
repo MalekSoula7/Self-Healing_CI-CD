@@ -172,7 +172,14 @@ export async function startHealerRun(
     log.warn({ attemptId: attempt.id }, "healer dispatch returned no run");
     return "failed";
   }
-  await system.attempts.recordDispatch(attempt.id, runId, options);
+  try {
+    await system.attempts.recordDispatch(attempt.id, runId, options);
+  } catch (error) {
+    if (options.supersede !== true) throw error;
+    // The run exists on GitHub: the new heal isn't lost because ending the older ones failed.
+    log.warn({ attemptId: attempt.id, err: error }, "couldn't end the branch's older heals");
+    await system.attempts.recordDispatch(attempt.id, runId);
+  }
   log.info(
     { attemptId: attempt.id, attemptNo: attempt.attemptNo, runId: String(runId) },
     "healer dispatched",

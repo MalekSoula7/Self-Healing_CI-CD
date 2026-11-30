@@ -1104,34 +1104,37 @@ function buildSystemScope(ctx: ScopeContext) {
       ) {
         const id = requireId(attemptId, "attempt");
         const run = githubIdSchema.parse(runId);
-        return db.$transaction(async (tx) => {
-          const attempt = await tx.healAttempt.findFirst({ where: { id, orgId } });
-          if (attempt === null) throw new NotFoundError("attempt not found");
-          if (attempt.dispatchRunId === run) return attempt;
-          if (attempt.status !== "DISPATCHED" || attempt.dispatchRunId !== null) {
-            throw new ConflictError("the attempt's dispatch run is already recorded");
-          }
-          const updated = await tx.healAttempt.update({
-            where: { id },
-            data: { dispatchRunId: run },
-          });
-          await writeAudit(tx, orgId, actor, {
-            action: "attempt.dispatch_recorded",
-            target: auditTarget("attempt", id),
-            metadata: { runId: String(run) },
-          });
-          if (options.supersede === true) {
-            const failure = await tx.pipelineFailure.findFirstOrThrow({
-              where: { id: attempt.failureId, orgId },
-            });
-            const { headBranch } = failure;
-            if (headBranch !== null) {
-              const older = olderOnBranch({ ...failure, headBranch });
-              await supersedeOlder(tx, orgId, actor, older);
+        // Retried: GitHub isn't called again, and the run mustn't be lost to a deadlock.
+        return retrySerialization(() =>
+          db.$transaction(async (tx) => {
+            const attempt = await tx.healAttempt.findFirst({ where: { id, orgId } });
+            if (attempt === null) throw new NotFoundError("attempt not found");
+            if (attempt.dispatchRunId === run) return attempt;
+            if (attempt.status !== "DISPATCHED" || attempt.dispatchRunId !== null) {
+              throw new ConflictError("the attempt's dispatch run is already recorded");
             }
-          }
-          return updated;
-        });
+            const updated = await tx.healAttempt.update({
+              where: { id },
+              data: { dispatchRunId: run },
+            });
+            await writeAudit(tx, orgId, actor, {
+              action: "attempt.dispatch_recorded",
+              target: auditTarget("attempt", id),
+              metadata: { runId: String(run) },
+            });
+            if (options.supersede === true) {
+              const failure = await tx.pipelineFailure.findFirstOrThrow({
+                where: { id: attempt.failureId, orgId },
+              });
+              const { headBranch } = failure;
+              if (headBranch !== null) {
+                const older = olderOnBranch({ ...failure, headBranch });
+                await supersedeOlder(tx, orgId, actor, older);
+              }
+            }
+            return updated;
+          }),
+        );
       },
     },
     customRules: {

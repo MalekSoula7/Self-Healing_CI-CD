@@ -160,7 +160,7 @@ A passing validation queues `publish` on the `submissions` queue.
 
    Then:
    - It fetches each path at `targetSha` with a repository-scoped read-only token, and rebuilds every `Change` from those originals and the uploaded contents. The runner's diff is never used.
-   - **Only the model's edits** (P5.8): the stored `apply_edit` and `write_file` calls are replayed over those originals (a retry: over what the earlier attempts left). Refused: any other content or path, an edited path left out, any deletion (the healer has no delete tool), and an edit the runner reported as failed that would have applied. heal-action reads the files before its final checks, so what those rewrite isn't submitted.
+   - **Only the model's edits** (P5.8): the stored `apply_edit` and `write_file` calls are replayed over those originals (a retry: over what the earlier attempts left). Refused: any other content or path, an edited path left out, any deletion (the healer has no delete tool), and an edit the runner reported as failed that would have applied (unless a later whole-file write replaced the file). heal-action reads the files before its final checks, so what those rewrite isn't submitted.
    - Also refused:
      - content git would read as binary;
      - deleting a file that doesn't exist;
@@ -824,6 +824,8 @@ Raised in the 2026-09-27 alignment, to decide in the phase named:
 - **From the P5.8 security review and its re-check (2026-11-30):**
   - **Untrusted code in customer CI (H1, open, a product decision).** A fix is pushed to `pipeheal/*` and a pull request opened before any person reads it, so the customer's CI runs model-written code with whatever secrets those runs get. An instruction injected through a CI log could use that. Options: require, and verify, that runs on `pipeheal/**` get no secrets, deploy rights or write token; or require approval in the dashboard before anything is pushed. A built-in check for network, environment and process access would only be best effort. Decide before `HEAL_DISPATCH` is on outside the sandbox.
   - **Checkouts that rewrite line endings** (Windows runners with `autocrlf`, `eol=crlf`, LFS or `ident` filters) never match the replay, so their fixes are refused. Onboarding (P6.2) should require an LF checkout in the healer job.
+  - **A runner can drop every edit to one path** by reporting them all failed and leaving the path out: that file stays as it was, and policy and judge still check the rest.
+  - **Redacted test names** are marked with a hash keyed from the App's private key and the repository, so rotating that key between a baseline and its run refuses that fix once.
   - **Generated files** can be collapsed by GitHub in a pull request without any `.gitattributes`, from their header alone.
   - **Recovery** lists 1,000 stuck failures per sweep, newest first, across organizations, and stops after a day. Order by last attempt if one organization ever crowds out others.
 - **From P5.4 and its security review:**

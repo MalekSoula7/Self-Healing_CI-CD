@@ -61,6 +61,7 @@ async function gateway() {
   const queued: { orgId: string; attemptId: string }[] = [];
   const app = await buildGateway({ logger });
   const state = registerSubmissionRoute(app, {
+    nameSecret: "test-secret",
     sessions,
     attempts: async (orgId) => (await forSystem(db, orgId, "test")).attempts,
     enqueueValidation: (job) => {

@@ -84,6 +84,17 @@ describe("replayProblem (P5.8 M1)", () => {
     expect(problem(history, [{ path: "src/sum.ts", content: "fixed" }])).toBeNull();
   });
 
+  it("ignores a failed edit that a later whole-file write replaces", () => {
+    const history = [
+      apply("s1c1", "src/sum.ts", "a - b; //", "a * b; //"),
+      result("s1c1", false),
+      write("s2c1", "src/sum.ts", "a + b"),
+      result("s2c1"),
+    ];
+
+    expect(problem(history, [{ path: "src/sum.ts", content: "a + b" }])).toBeNull();
+  });
+
   it.each([
     ["write", write("s2c1", "src/sum.ts", "a - b; // a - b")],
     ["edit", apply("s2c1", "src/sum.ts", "changed", "a - b")],

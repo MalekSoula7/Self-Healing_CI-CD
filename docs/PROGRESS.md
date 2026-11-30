@@ -1315,6 +1315,7 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
   - `.pipeheal.yml` globs are shown to the model as data only.
   - Test names and violation messages are redacted before storage.
 - **Re-check of the fixes** found gaps in four of them, all fixed: a failure could still stay DETECTED; repo globs still reached the prompt; two races could open a second PR (one reproduced by a test); redaction merged distinct tests.
+- **Second re-check:** low severity only. Fixed: a failed supersede could lose the new heal; a rewritten file was refused over an earlier failed edit; redacted test names are now marked with a keyed hash.
 - **Not fixed: H1** (SPEC §15). Keep `HEAL_DISPATCH` off outside the sandbox. P5.8 stays unticked until Malek decides.
-- **Gate:** typecheck, lint, format, 2,626 tests. The 13 e2e tests passed after the first round, on an older installed Chromium: downloading the expected one timed out.
+- **Gate:** typecheck, lint, format, 2,630 tests. The 13 e2e tests passed after the first round, on an older installed Chromium: downloading the expected one timed out.
 - **Not verified:** anything against real GitHub or the model (offline).

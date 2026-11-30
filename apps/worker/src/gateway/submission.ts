@@ -11,11 +11,13 @@ import { ConflictError, type RunnerSessions, type SystemScope } from "@pipeheal/
 import { BODY_LIMITS, submissionSchema } from "@pipeheal/shared/protocol";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { ZodError } from "zod";
-import { inventoryRecord } from "./inventory";
+import { inventoryRecord, repositoryNameKey } from "./inventory";
 import { hashSessionToken } from "./session";
 import { redactOutput } from "./steps";
 
 export interface SubmissionRouteDeps {
+  /** The server secret redacted test names are marked with (`repositoryNameKey`). */
+  nameSecret: string;
   sessions: Pick<RunnerSessions, "authenticate">;
   /** The attempts helpers of the session's org (`forSystem(db, orgId, "gateway").attempts`). */
   attempts: (orgId: string) => Promise<Pick<SystemScope["attempts"], "acceptSubmission">>;
@@ -36,6 +38,7 @@ const MAY_UPLOAD = new Set(["AWAITING_SUBMISSION", "VALIDATING"]);
 interface Hold {
   attemptId: string;
   orgId: string;
+  repoId: string;
   closed: boolean;
   running: boolean;
   released: boolean;
@@ -93,6 +96,7 @@ export function registerSubmissionRoute(
       const hold: Hold = {
         attemptId: session.attemptId,
         orgId: session.orgId,
+        repoId: session.repoId,
         closed: false,
         running: false,
         released: false,
@@ -132,7 +136,10 @@ export function registerSubmissionRoute(
               ...check,
               output: redactOutput(check.output).output,
             })),
-            afterTests: inventoryRecord(body.data.reports),
+            afterTests: inventoryRecord(
+              body.data.reports,
+              repositoryNameKey(deps.nameSecret, hold.repoId),
+            ),
           });
         } catch (error) {
           if (error instanceof ZodError) {

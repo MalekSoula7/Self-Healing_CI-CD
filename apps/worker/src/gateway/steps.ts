@@ -19,7 +19,7 @@ import {
 } from "@pipeheal/shared/protocol";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { ZodError, z } from "zod";
-import { inventoryRecord } from "./inventory";
+import { inventoryRecord, repositoryNameKey } from "./inventory";
 import { hashSessionToken } from "./session";
 
 type Attempts = Pick<SystemScope["attempts"], "acceptStep" | "getStep">;
@@ -31,6 +31,8 @@ export interface StepSession {
 }
 
 export interface StepRouteDeps {
+  /** The server secret redacted test names are marked with (`repositoryNameKey`). */
+  nameSecret: string;
   sessions: Pick<RunnerSessions, "authenticate">;
   /** The attempts helpers of the session's org (`forSystem(db, orgId, "gateway").attempts`). */
   attempts: (orgId: string) => Promise<Attempts>;
@@ -260,7 +262,14 @@ export function registerStepRoutes(app: FastifyInstance, deps: StepRouteDeps): S
             now: now(),
             maxIterations: await deps.maxIterations(session),
             // Step 1: the baseline tests, parsed here from the raw reports (SPEC §8.6, P5.1a).
-            ...("start" in body.data ? { baseline: inventoryRecord(body.data.start.reports) } : {}),
+            ...("start" in body.data
+              ? {
+                  baseline: inventoryRecord(
+                    body.data.start.reports,
+                    repositoryNameKey(deps.nameSecret, session.repoId),
+                  ),
+                }
+              : {}),
           });
         } catch (error) {
           if (error instanceof ZodError) return reply.code(400).send({ error: "invalid step" });

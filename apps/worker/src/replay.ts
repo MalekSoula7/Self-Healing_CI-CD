@@ -59,7 +59,12 @@ export function replayProblem(
 ): string | null {
   const rebuilt = new Map<string, string>();
   const submitted = new Set(files.map((file) => file.path));
-  for (const edit of edits) {
+  // The last successful whole-file write of each path: what came before it can't matter.
+  const rewritten = new Map<string, number>();
+  edits.forEach((edit, index) => {
+    if (edit.ok && edit.tool === "write_file") rewritten.set(edit.path, index);
+  });
+  for (const [index, edit] of edits.entries()) {
     const text = rebuilt.get(edit.path) ?? base(edit.path);
     const next =
       edit.tool === "write_file"
@@ -68,6 +73,7 @@ export function replayProblem(
           ? null
           : applied(text, edit.oldStr, edit.newStr);
     if (!edit.ok) {
+      if ((rewritten.get(edit.path) ?? -1) > index) continue;
       // The runner's own limits: it refuses to read or to leave a file larger than this.
       const tooLarge =
         (edit.tool === "apply_edit" &&

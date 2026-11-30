@@ -3,7 +3,7 @@
 // heals end unless a pull request is open or being opened: that one is a person's to judge.
 // Nothing ends before the new heal's runner is dispatched (P5.8 L2): until then the claim only
 // stops counting them, and their publish waits. They end in the transaction that records the run.
-import { auditTarget, writeAudit, type Actor } from "./audit";
+import { auditTarget, writeAudit, writeAudits, type Actor } from "./audit";
 import type { Prisma } from "./generated/prisma/client";
 import type { AttemptStatus } from "./generated/prisma/enums";
 import { endedFailureStatus } from "./ended";
@@ -82,15 +82,21 @@ export async function supersedeOlder(
     where: { ...older, orgId, status: { in: ["DETECTED", "TRIAGED"] } },
     select: { id: true },
   });
-  for (const { id } of waiting) {
-    await tx.pipelineFailure.updateMany({
-      where: { id, orgId, status: { in: ["DETECTED", "TRIAGED"] } },
-      data: { status: "SKIPPED", skipReason: SUPERSEDED_REASON },
-    });
-    await writeAudit(tx, orgId, actor, {
+  if (waiting.length === 0) return;
+  // In two statements however many there are: this runs in the transaction that records the run.
+  const ids = waiting.map((failure) => failure.id);
+  await tx.pipelineFailure.updateMany({
+    where: { id: { in: ids }, orgId, status: { in: ["DETECTED", "TRIAGED"] } },
+    data: { status: "SKIPPED", skipReason: SUPERSEDED_REASON },
+  });
+  await writeAudits(
+    tx,
+    orgId,
+    actor,
+    ids.map((id) => ({
       action: "failure.settled",
       target: auditTarget("failure", id),
       metadata: { status: "SKIPPED", reason: SUPERSEDED_REASON },
-    });
-  }
+    })),
+  );
 }
