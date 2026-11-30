@@ -51,6 +51,8 @@ export { listUserAdminOrgIds, listUserInstallationIds } from "./user";
 export {
   installationEventSchema,
   installationRepositoriesEventSchema,
+  pullRequestEventSchema,
+  type PullRequestEvent,
   toAccountType,
   workflowRunEventSchema,
   type InstallationEvent,

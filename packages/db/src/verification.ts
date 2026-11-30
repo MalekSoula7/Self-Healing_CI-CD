@@ -5,7 +5,13 @@ import { auditTarget, writeAudit, type Actor } from "./audit";
 import type { Db } from "./client";
 import { NotFoundError } from "./errors";
 import type { AttemptStatus, FailureStatus } from "./generated/prisma/enums";
-import { idSchema, verificationSchema, type VerificationInput } from "./inputs";
+import {
+  idSchema,
+  prOutcomeSchema,
+  verificationSchema,
+  type PrOutcomeInput,
+  type VerificationInput,
+} from "./inputs";
 
 /** The statuses of an attempt whose pull request is open or has had CI's answer. */
 const WITH_PULL_REQUEST: AttemptStatus[] = ["PR_OPENED", "VERIFIED", "CI_FAILED", "UNVERIFIED"];
@@ -107,6 +113,40 @@ export function attemptVerification(db: Db, orgId: string, actor: Actor) {
         },
         select: VERIFIABLE,
         orderBy: { attemptNo: "desc" },
+      });
+    },
+
+    /**
+     * Records what became of a pull request on every attempt that shares it (a retry does).
+     * "open" clears a closed one that was reopened; a merge is final. Returns how many changed.
+     */
+    async recordOutcome(repoId: string, input: PrOutcomeInput) {
+      const repo = idSchema.safeParse(repoId);
+      if (!repo.success) throw new NotFoundError("repository not found");
+      const { number, branch, outcome: state } = prOutcomeSchema.parse(input);
+      const outcome = state === "open" ? null : state === "merged" ? "MERGED" : "CLOSED";
+      return db.$transaction(async (tx) => {
+        const attempts = await tx.healAttempt.findMany({
+          where: { orgId, prNumber: number, branch, failure: { repoId: repo.data } },
+          orderBy: { attemptNo: "asc" },
+        });
+        let changed = 0;
+        for (const attempt of attempts) {
+          if (attempt.outcome === outcome) continue;
+          const { count } = await tx.healAttempt.updateMany({
+            // Compare-and-set: a merge recorded meanwhile stays.
+            where: { id: attempt.id, orgId, OR: [{ outcome: null }, { outcome: "CLOSED" }] },
+            data: { outcome, closedAt: outcome === null ? null : new Date() },
+          });
+          if (count === 0) continue;
+          changed++;
+          await writeAudit(tx, orgId, actor, {
+            action: "attempt.outcome",
+            target: auditTarget("attempt", attempt.id),
+            metadata: { number, outcome: state },
+          });
+        }
+        return changed;
       });
     },
 

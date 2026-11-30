@@ -3,12 +3,13 @@
 import { generateKeyPairSync, randomInt, randomUUID } from "node:crypto";
 import { forSystem, installations } from "@pipeheal/db";
 import { createTestDb } from "@pipeheal/db/testing";
-import { createGitHubApp, workflowRunEventSchema } from "@pipeheal/github";
+import { createGitHubApp, pullRequestEventSchema, workflowRunEventSchema } from "@pipeheal/github";
 import { createLogger } from "@pipeheal/shared/logger";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { processPullRequestEvent } from "./pull-requests";
 import type { WebhookProcessorDeps } from "./webhooks";
 import { processWorkflowRunEvent } from "./workflow-runs";
 
@@ -160,6 +161,7 @@ function mockGitHub(
     runs: Record<string, unknown>[];
     head?: string;
     state?: "open" | "closed";
+    merged?: boolean;
     refuseComment?: boolean;
     refuseJobs?: boolean;
     /** The conclusion of the originally failed job, when not the run's own. */
@@ -179,7 +181,7 @@ function mockGitHub(
     html_url: `https://github.com/${f.fullName}/pull/42`,
     state: options.state ?? "open",
     draft: false,
-    merged: false,
+    merged: options.merged ?? false,
     head: { ref: f.branch, sha: options.head ?? f.commitSha, repo: repoRef },
     base: { ref: "main", repo: repoRef },
   };
@@ -591,5 +593,75 @@ describe("the retry after red CI (P5.3d)", () => {
       db.pipelineFailure.findUniqueOrThrow({ where: { id: f.failureId } }),
     ).resolves.toMatchObject({ status: "NEEDS_HUMAN" });
     expect(comments[0]).toContain("Someone needs to take it from here.");
+  });
+});
+
+describe("pull_request on PipeHeal's pull request (P5.4)", () => {
+  function closed(f: Fixture, overrides: { head?: unknown; action?: string } = {}) {
+    const repository = { id: Number(f.githubRepoId), full_name: f.fullName };
+    return pullRequestEventSchema.parse({
+      action: overrides.action ?? "closed",
+      installation: { id: Number(f.installationId) },
+      repository,
+      pull_request: {
+        number: 42,
+        html_url: `https://github.com/${f.fullName}/pull/42`,
+        state: "closed",
+        merged: true,
+        head: overrides.head ?? { ref: f.branch, sha: f.commitSha, repo: repository },
+        base: { ref: "main", repo: repository },
+      },
+    });
+  }
+  const outcome = async (f: Fixture) =>
+    (await db.healAttempt.findUniqueOrThrow({ where: { id: f.attemptId } })).outcome;
+
+  it.each([
+    [{ state: "closed" as const, merged: true }, "MERGED"],
+    [{ state: "closed" as const, merged: false }, "CLOSED"],
+    [{ state: "open" as const }, null],
+  ])("records what GitHub says now (%o), not what the event said", async (pull, expected) => {
+    const f = await opened();
+    mockGitHub(f, { runs: [], ...pull });
+
+    await processPullRequestEvent(deps(), closed(f), logger);
+
+    await expect(outcome(f)).resolves.toBe(expected);
+  });
+
+  // No GitHub mocks: any call would fail the test.
+  it.each<[string, (f: Fixture) => Parameters<typeof closed>[1]]>([
+    ["another action", () => ({ action: "synchronize" })],
+    [
+      "a fork's pull request",
+      (f) => ({
+        head: { ref: f.branch, sha: f.commitSha, repo: { id: 1, full_name: "someone/app" } },
+      }),
+    ],
+    [
+      "a pull request from another branch",
+      (f) => ({
+        head: {
+          ref: "feature",
+          sha: f.commitSha,
+          repo: { id: Number(f.githubRepoId), full_name: f.fullName },
+        },
+      }),
+    ],
+  ])("ignores %s without calling GitHub", async (_case, overrides) => {
+    const f = await opened();
+
+    await processPullRequestEvent(deps(), closed(f, overrides(f)), logger);
+
+    await expect(outcome(f)).resolves.toBeNull();
+  });
+
+  it("does nothing for a disabled repository", async () => {
+    const f = await opened();
+    await f.system.repositories.setEnabled(f.repoId, false);
+
+    await processPullRequestEvent(deps(), closed(f), logger);
+
+    await expect(outcome(f)).resolves.toBeNull();
   });
 });

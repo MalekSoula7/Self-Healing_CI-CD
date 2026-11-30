@@ -84,7 +84,7 @@ const comparisonSchema = z.object({
     .optional(),
 });
 
-const pullRequestSchema = z.object({
+export const pullRequestSchema = z.object({
   number: z.number().int().positive(),
   html_url: z.string(),
   state: z.string(),
@@ -188,7 +188,7 @@ function toComparison(comparison: z.output<typeof comparisonSchema>) {
   };
 }
 
-function toPullRequest(pull: z.output<typeof pullRequestSchema>) {
+export function toPullRequest(pull: z.output<typeof pullRequestSchema>) {
   return {
     number: pull.number,
     htmlUrl: pull.html_url,

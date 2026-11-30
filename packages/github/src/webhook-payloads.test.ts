@@ -4,6 +4,7 @@ import {
   installationEventSchema,
   installationRepositoriesEventSchema,
   toAccountType,
+  pullRequestEventSchema,
   workflowRunEventSchema,
 } from "./webhook-payloads";
 
@@ -245,5 +246,37 @@ describe("workflowRunEventSchema", () => {
     ["a missing installation", { ...workflowRunPayload(), installation: undefined }],
   ])("rejects %s", (_case, payload) => {
     expect(() => workflowRunEventSchema.parse(payload)).toThrow(ZodError);
+  });
+});
+
+describe("pullRequestEventSchema", () => {
+  const repo = { id: 558712345, full_name: "octo-org/app" };
+  const payload = (headRepo: unknown = repo) => ({
+    action: "closed",
+    installation: { id: 30219350 },
+    repository: repo,
+    pull_request: {
+      number: 7,
+      html_url: "https://github.com/octo-org/app/pull/7",
+      state: "closed",
+      merged: true,
+      head: { ref: "pipeheal/abc-1", sha: "a".repeat(40), repo: headRepo },
+      base: { ref: "main", repo },
+    },
+  });
+
+  it("parses a pull request into the same shape the API client returns", () => {
+    expect(pullRequestEventSchema.parse(payload()).pull_request).toMatchObject({
+      number: 7,
+      merged: true,
+      headRef: "pipeheal/abc-1",
+      fromFork: false,
+    });
+  });
+
+  it("marks a fork's pull request, and one whose head repository is gone", () => {
+    for (const headRepo of [{ id: 1, full_name: "someone/app" }, null]) {
+      expect(pullRequestEventSchema.parse(payload(headRepo)).pull_request.fromFork).toBe(true);
+    }
   });
 });

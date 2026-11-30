@@ -643,9 +643,9 @@ describe("installation_repositories", () => {
 });
 
 describe("events with no processor yet", () => {
-  it("acknowledges ping and pull_request without error", async () => {
+  it("acknowledges ping and events it doesn't process, without error", async () => {
     const deps = testDeps();
-    for (const event of ["ping", "pull_request"]) {
+    for (const event of ["ping", "check_suite"]) {
       await expect(submit(deps, event, undefined, { zen: "..." })).resolves.toBeDefined();
     }
   });

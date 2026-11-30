@@ -130,7 +130,7 @@ describe("webhooks worker with a rate-limited installation", () => {
         deliveryId,
         data: {
           deliveryId,
-          event: "pull_request",
+          event: "check_suite",
           action: "opened",
           payload: { installation: { id: Number(id) } },
         },
@@ -138,12 +138,12 @@ describe("webhooks worker with a rate-limited installation", () => {
     };
     const [paused, running] = [job(limited), job(other)];
     for (const { deliveryId } of [paused, running]) {
-      await recordWebhookDelivery(db, { deliveryId, event: "pull_request", action: "opened" });
+      await recordWebhookDelivery(db, { deliveryId, event: "check_suite", action: "opened" });
     }
 
     try {
-      await queue.add("pull_request", paused.data, { jobId: paused.deliveryId });
-      await queue.add("pull_request", running.data, { jobId: running.deliveryId });
+      await queue.add("check_suite", paused.data, { jobId: paused.deliveryId });
+      await queue.add("check_suite", running.data, { jobId: running.deliveryId });
 
       await until(
         async () => (await (await queue.getJob(running.deliveryId))?.getState()) === "completed",

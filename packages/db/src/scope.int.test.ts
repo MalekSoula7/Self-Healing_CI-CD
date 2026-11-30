@@ -458,6 +458,26 @@ const crossOrgCases: Record<string, () => Promise<void>> = {
   "attempts.chain": async () => {
     await expect(a.system.attempts.chain(bAttemptId)).resolves.toBeNull();
   },
+  "attempts.recordOutcome": async () => {
+    const before = await db.healAttempt.findUniqueOrThrow({ where: { id: bAttemptId } });
+    await db.healAttempt.update({
+      where: { id: bAttemptId },
+      data: { prNumber: 99, branch: "pipeheal/b-1" },
+    });
+    await expect(
+      a.system.attempts.recordOutcome(b.repo.id, {
+        number: 99,
+        branch: "pipeheal/b-1",
+        outcome: "merged",
+      }),
+    ).resolves.toBe(0);
+    // As it was, so the snapshot around this case compares only what the helper did.
+    const { prNumber, branch, updatedAt } = before;
+    await db.healAttempt.update({
+      where: { id: bAttemptId },
+      data: { prNumber, branch, updatedAt },
+    });
+  },
   "attempts.forVerification": async () => {
     await expect(a.system.attempts.forVerification(bAttemptId)).resolves.toBeNull();
   },
@@ -1258,6 +1278,31 @@ const auditCases: Record<string, () => Promise<Record<string, unknown>[]>> = {
         action: "attempt.retried",
         target: `attempt:${result.attempt.id}`,
         metadata: { retryOf: previous.id },
+      },
+    ];
+  },
+  "attempts.recordOutcome": async () => {
+    const attempt = await validated();
+    await a.system.attempts.claimPublish(attempt.id, "pipeheal/outcome-1");
+    await a.system.attempts.recordPullRequest(attempt.id, {
+      number: 4242,
+      url: "https://github.com/x/y/pull/4242",
+      draft: false,
+    });
+    await a.system.attempts.recordOutcome(a.repo.id, {
+      number: 4242,
+      branch: "pipeheal/outcome-1",
+      outcome: "merged",
+    });
+    return [
+      { actorType: "SYSTEM", action: "attempt.dispatched", target: `attempt:${attempt.id}` },
+      { actorType: "SYSTEM", action: "attempt.publishing", target: `attempt:${attempt.id}` },
+      { actorType: "SYSTEM", action: "attempt.pr_opened", target: `attempt:${attempt.id}` },
+      {
+        actorType: "SYSTEM",
+        action: "attempt.outcome",
+        target: `attempt:${attempt.id}`,
+        metadata: { number: 4242, outcome: "merged" },
       },
     ];
   },

@@ -455,6 +455,14 @@ export const retryClaimSchema = z.strictObject({
 });
 export type RetryClaimInput = z.input<typeof retryClaimSchema>;
 
+/** A PipeHeal pull request's state on GitHub (P5.4). */
+export const prOutcomeSchema = z.strictObject({
+  number: z.int().positive(),
+  branch: z.string().regex(/^pipeheal\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/),
+  outcome: z.enum(["merged", "closed", "open"]),
+});
+export type PrOutcomeInput = z.input<typeof prOutcomeSchema>;
+
 /** CI's answer about an attempt's pull request (P5.3). */
 export const verificationSchema = z.strictObject({
   result: z.enum(["verified", "failed", "unverified"]),

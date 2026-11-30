@@ -1,6 +1,5 @@
 // Processes GitHub webhook deliveries `apps/web` enqueued (SPEC §2 step 4, §5.1, §10):
-// `installation`, `installation_repositories` and `workflow_run`. `pull_request` (subscribed to
-// per SPEC §5.1) gets its processor with outcome tracking (P5.4).
+// `installation`, `installation_repositories`, `workflow_run` and `pull_request`.
 import {
   SYNC_BATCH_LIMIT,
   forSystem,
@@ -12,6 +11,7 @@ import {
 import {
   installationEventSchema,
   installationRepositoriesEventSchema,
+  pullRequestEventSchema,
   toAccountType,
   workflowRunEventSchema,
   type GitHubApp,
@@ -31,6 +31,7 @@ import {
   type InstallationPacing,
 } from "../pacing";
 import type { FailureJobs } from "./failures";
+import { processPullRequestEvent } from "./pull-requests";
 import { processWorkflowRunEvent } from "./workflow-runs";
 import { syncRepoWorkflows } from "./workflow-sync";
 
@@ -205,8 +206,11 @@ export async function processWebhookJob(job: QueueJob, deps: WebhookProcessorDep
       case "workflow_run":
         await processWorkflowRunEvent(deps, workflowRunEventSchema.parse(payload), log);
         break;
+      case "pull_request":
+        await processPullRequestEvent(deps, pullRequestEventSchema.parse(payload), log);
+        break;
       default:
-        // ping, pull_request, or anything GitHub adds later: no processor yet. Acknowledged,
+        // ping, or anything GitHub adds later: no processor yet. Acknowledged,
         // not an error.
         log.info("no processor for this event yet; acknowledged");
     }

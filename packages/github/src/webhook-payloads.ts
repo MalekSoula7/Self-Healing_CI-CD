@@ -3,7 +3,7 @@
 // (not `z.strictObject()`) keeps only what we use and ignores the rest, so a new GitHub field
 // never breaks parsing.
 import { z } from "zod";
-import { toWorkflowRun, workflowRunSchema } from "./repo";
+import { pullRequestSchema, toPullRequest, toWorkflowRun, workflowRunSchema } from "./repo";
 
 const id = z.number().int().positive().transform(BigInt);
 
@@ -52,6 +52,18 @@ export const workflowRunEventSchema = z.object({
   workflow_run: workflowRunSchema.transform(toWorkflowRun),
 });
 export type WorkflowRunEvent = z.infer<typeof workflowRunEventSchema>;
+
+/**
+ * `pull_request` event (SPEC §2 step 13). Mapped like one from the API, so `fromFork` is decided
+ * the same way: by repository ID.
+ */
+export const pullRequestEventSchema = z.object({
+  action: z.string(),
+  installation: z.object({ id }),
+  repository: repoRefSchema,
+  pull_request: pullRequestSchema.transform(toPullRequest),
+});
+export type PullRequestEvent = z.infer<typeof pullRequestEventSchema>;
 
 /** GitHub's account `type` as our `Organization.accountType` (SPEC §10). */
 export function toAccountType(type: "Organization" | "User"): "ORG" | "USER" {

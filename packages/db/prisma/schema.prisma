@@ -509,6 +509,12 @@ model CustomRuleDraft {
   @@index([orgId, kind, target, createdAt])
 }
 
+/// What became of an attempt's pull request (P5.4).
+enum PrOutcome {
+  MERGED
+  CLOSED
+}
+
 /// Where a healing attempt stands (SPEC §2, §10). Later Phase 4 tasks add the loop's outcomes.
 enum AttemptStatus {
   /// The healer workflow was dispatched; no runner has opened a session yet.
@@ -576,6 +582,9 @@ model HealAttempt {
   prNumber         Int?
   prUrl            String?
   draft            Boolean?
+  /// What became of the pull request, null while it is open; and when it was closed.
+  outcome          PrOutcome?
+  closedAt         DateTime?
   /// When the pull request was recorded: the verification timeouts count from here (SPEC §2.2).
   prOpenedAt       DateTime?
   /// How far CI had got when its answer was recorded (the sum of the runs' attempts, which only

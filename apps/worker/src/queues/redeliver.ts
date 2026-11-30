@@ -2,8 +2,8 @@
 // - one GitHub never got a 2xx for (we were down, or refused it);
 // - one we accepted whose processing the worker gave up on: GitHub shows it delivered, but our
 //   row has an error and was never processed.
-// Only `workflow_run` is sent again automatically: processing it re-reads GitHub, so a late copy is
-// harmless. Installation events change state in order, and a replayed `suspend` or `created` would
+// Only `workflow_run` and `pull_request` are sent again automatically: processing them re-reads
+// GitHub, so a late copy is harmless. Installation events change state in order, and a replayed `suspend` or `created` would
 // undo what came after it (P5.3 review H1). A redelivery is safe for the web route: it drops what
 // was processed and reruns what failed. Each event is sent at most MAX_ATTEMPTS times in all, with
 // longer gaps each time, while its first attempt is within the lookback (so the count is whole): an
@@ -22,7 +22,7 @@ export const LOOKBACK_MS = minutes(24 * 60);
 /** The most redeliveries one sweep asks for. */
 export const MAX_PER_SWEEP = 50;
 /** The events whose processing doesn't depend on their order. */
-const REPLAYABLE: ReadonlySet<string> = new Set(["workflow_run"]);
+const REPLAYABLE: ReadonlySet<string> = new Set(["workflow_run", "pull_request"]);
 
 export interface RedeliverDeps {
   db: Db;

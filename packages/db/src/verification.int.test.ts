@@ -195,3 +195,72 @@ describe("attempts.recordVerification", () => {
     ).rejects.toThrow();
   });
 });
+
+describe("attempts.recordOutcome", () => {
+  const record = (
+    f: Awaited<ReturnType<typeof opened>>,
+    outcome: "merged" | "closed" | "open",
+    overrides: { number?: number; branch?: string; repoId?: string } = {},
+  ) =>
+    f.system.attempts.recordOutcome(overrides.repoId ?? f.repo.id, {
+      number: overrides.number ?? 7,
+      branch: overrides.branch ?? f.branch,
+      outcome,
+    });
+
+  it.each([
+    ["merged", "MERGED"],
+    ["closed", "CLOSED"],
+  ] as const)("records a %s pull request once", async (outcome, stored) => {
+    const f = await opened();
+
+    await expect(record(f, outcome)).resolves.toBe(1);
+    await expect(record(f, outcome)).resolves.toBe(0);
+
+    expect(await f.stored()).toMatchObject({ outcome: stored });
+    expect((await f.stored()).closedAt).toBeInstanceOf(Date);
+  });
+
+  it("clears a closed outcome when the pull request is reopened", async () => {
+    const f = await opened();
+    await record(f, "closed");
+
+    await expect(record(f, "open")).resolves.toBe(1);
+
+    expect(await f.stored()).toMatchObject({ outcome: null, closedAt: null });
+  });
+
+  it("never changes a merged outcome", async () => {
+    const f = await opened();
+    await record(f, "merged");
+
+    await expect(record(f, "closed")).resolves.toBe(0);
+    await expect(record(f, "open")).resolves.toBe(0);
+
+    expect(await f.stored()).toMatchObject({ outcome: "MERGED" });
+  });
+
+  it("marks every attempt on the pull request (a retry shares it)", async () => {
+    const f = await opened();
+    const second = await f.system.attempts.create({
+      failureId: f.failure.id,
+      targetSha: f.commitSha,
+      failingCheck: "test",
+    });
+    await db.healAttempt.update({
+      where: { id: second.id },
+      data: { prNumber: 7, branch: f.branch, status: "PR_OPENED" },
+    });
+
+    await expect(record(f, "merged")).resolves.toBe(2);
+  });
+
+  it("matches the repository, the number and the branch", async () => {
+    const f = await opened();
+
+    await expect(record(f, "merged", { number: 8 })).resolves.toBe(0);
+    await expect(record(f, "merged", { branch: "pipeheal/other-1" })).resolves.toBe(0);
+    await expect(record(f, "merged", { repoId: f.other.id })).resolves.toBe(0);
+    await expect(record(f, "merged", { branch: "main" })).rejects.toThrow();
+  });
+});

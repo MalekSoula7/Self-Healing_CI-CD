@@ -137,9 +137,19 @@ describe("redeliverFailed", () => {
     expect(redelivered).toEqual([30]);
   });
 
+  it("asks again for a pull_request event: processing it re-reads GitHub", async () => {
+    const redelivered = mockDeliveries([
+      { id: 1, guid: randomUUID(), minutesAgo: 60, status: 502, event: "pull_request" },
+    ]);
+
+    await redeliverFailed(deps());
+
+    expect(redelivered).toEqual([1]);
+  });
+
   it("never replays installation events: their order matters", async () => {
     const redelivered = mockDeliveries(
-      ["installation", "installation_repositories", "pull_request"].map((event, index) => ({
+      ["installation", "installation_repositories", "ping"].map((event, index) => ({
         id: index + 1,
         guid: randomUUID(),
         minutesAgo: 60,
