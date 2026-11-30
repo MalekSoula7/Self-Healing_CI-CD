@@ -271,7 +271,10 @@ describe("attempts.claimDispatch superseding older heals (P5.5)", () => {
     perDay = 20,
   ) => {
     const result = await claimOnly(t, failureId, perDay);
-    if (result.outcome === "created") await t.system.attempts.supersedeFor(result.attempt.id);
+    if (result.outcome === "created") {
+      const runId = BigInt(Math.trunc(Math.random() * 2 ** 47) + 1);
+      await t.system.attempts.recordDispatch(result.attempt.id, runId, { supersede: true });
+    }
     return result;
   };
 
@@ -386,7 +389,6 @@ describe("attempts.claimDispatch superseding older heals (P5.5)", () => {
       reason: "x",
       failureStatus: "FAILED",
     });
-    await f.system.attempts.supersedeFor(result.attempt.id);
 
     expect((await f.state()).attempt.status).toBe("RUNNING");
   });
@@ -403,6 +405,20 @@ describe("attempts.claimDispatch superseding older heals (P5.5)", () => {
       failureStatus: "FAILED",
     });
     await expect(f.system.attempts.claimPublish(olderId, "pipeheal/old-1")).resolves.toBe(true);
+  });
+
+  it("never lets the newer claim and the older publish both win a race (P5.8)", async () => {
+    for (let round = 0; round < 10; round += 1) {
+      const f = await olderThenNewer("VALIDATED");
+      const olderId = (await f.state()).attempt.id;
+
+      const [claimed, published] = await Promise.all([
+        claimOnly(f, f.newer.id),
+        f.system.attempts.claimPublish(olderId, `pipeheal/race-${String(round)}`),
+      ]);
+
+      expect(claimed.outcome === "created" && published).toBe(false);
+    }
   });
 
   it("hands a superseded retry's failure to a person: its pull request is open", async () => {

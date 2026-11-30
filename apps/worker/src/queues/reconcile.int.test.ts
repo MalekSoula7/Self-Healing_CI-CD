@@ -126,6 +126,7 @@ function deps(f: Fixture, overrides: Partial<ReconcileDeps> = {}): ReconcileDeps
     },
     submissions: queue,
     jobs: {
+      enqueuePolicyFile: () => Promise.resolve(),
       enqueueTriage: () => Promise.resolve(),
       enqueueFlakyCheck: () => Promise.resolve(),
     },
@@ -520,6 +521,7 @@ describe("reconcile: failures nothing is working on (P5.8 L3)", () => {
       data: { status, createdAt: ago(30), windowClosesAt: ago(25), updatedAt: ago(30) },
     });
     const jobs = {
+      enqueuePolicyFile: vi.fn(() => Promise.resolve()),
       enqueueTriage: vi.fn(() => Promise.resolve()),
       enqueueFlakyCheck: vi.fn(() => Promise.resolve()),
     };
@@ -544,6 +546,7 @@ describe("reconcile: failures nothing is working on (P5.8 L3)", () => {
       [target, key],
       [target, key],
     ]);
+    expect(jobs.enqueuePolicyFile).toHaveBeenCalledWith(target, key);
     const stored = await db.pipelineFailure.findUniqueOrThrow({ where: { id: f.failureId } });
     expect(stored.windowClosedAt).not.toBeNull();
   });

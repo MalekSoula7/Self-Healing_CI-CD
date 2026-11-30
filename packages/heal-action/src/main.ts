@@ -257,6 +257,13 @@ export async function run(deps: RunDeps): Promise<number> {
     log(`the loop ended: ${end.outcome} (${printable(end.reason)})`);
     if (end.outcome !== "submit") return 0;
 
+    // Read now: what a final check rewrites (a formatter, a snapshot update) isn't the model's
+    // change, and the server refuses it (P5.8 M1).
+    const files = await submissionFiles(workspace, touched);
+    if (files.length === 0) {
+      log("::warning::the model submitted a fix without changing any file");
+      return 1;
+    }
     const checks: CheckResult[] = [];
     for (const name of FINAL_CHECKS) {
       const result = await check(
@@ -266,11 +273,6 @@ export async function run(deps: RunDeps): Promise<number> {
         Math.min(CHECK_TIMEOUT_MS, Math.max(1_000, deadline.getTime() - Date.now())),
       );
       if (result !== null) checks.push(result);
-    }
-    const files = await submissionFiles(workspace, touched);
-    if (files.length === 0) {
-      log("::warning::the model submitted a fix without changing any file");
-      return 1;
     }
     await client.submit(token, {
       files,

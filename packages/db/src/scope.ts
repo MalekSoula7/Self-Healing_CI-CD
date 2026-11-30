@@ -703,7 +703,7 @@ function buildSystemScope(ctx: ScopeContext) {
                 return { outcome: "not_ready" as const, status: failure.status };
               }
               // One heal per repository (D18). Older heals of the same branch that this one will
-              // supersede (`supersedeFor`) don't hold it (P5.5).
+              // supersede (`recordDispatch`) don't hold it (P5.5).
               const older =
                 data.supersede && failure.headBranch !== null
                   ? olderOnBranch({ ...failure, headBranch: failure.headBranch })
@@ -766,26 +766,6 @@ function buildSystemScope(ctx: ScopeContext) {
             { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
           ),
         );
-      },
-
-      /**
-       * Ends the older heals of an attempt's branch (SPEC §9.1, P5.5). Called once the attempt's
-       * healer run is dispatched, so a dispatch that failed ends nothing (P5.8 L2).
-       */
-      async supersedeFor(attemptId: string) {
-        const id = requireId(attemptId, "attempt");
-        await db.$transaction(async (tx) => {
-          const attempt = await tx.healAttempt.findFirst({
-            where: { id, orgId },
-            include: { failure: true },
-          });
-          if (attempt === null) throw new NotFoundError("attempt not found");
-          const { headBranch } = attempt.failure;
-          const alive = [...SUPERSEDABLE, "PUBLISHING", "PR_OPENED"].includes(attempt.status);
-          if (!alive || headBranch === null) return;
-          const older = olderOnBranch({ ...attempt.failure, headBranch });
-          await supersedeOlder(tx, orgId, actor, older);
-        });
       },
 
       /**
@@ -936,32 +916,40 @@ function buildSystemScope(ctx: ScopeContext) {
       async claimPublish(attemptId: string, branch: string) {
         const id = requireId(attemptId, "attempt");
         const name = healBranchSchema.parse(branch);
-        return db.$transaction(async (tx) => {
-          const attempt = await tx.healAttempt.findFirst({
-            where: { id, orgId },
-            include: { failure: true },
-          });
-          if (attempt === null) throw new NotFoundError("attempt not found");
-          const { repoId, headBranch } = attempt.failure;
-          if (headBranch !== null) {
-            const newer = newerOnBranch({ ...attempt.failure, headBranch });
-            const pending = await tx.healAttempt.count({
-              where: { AND: [inFlightIn(orgId, repoId, Date.now()), { failure: { is: newer } }] },
-            });
-            if (pending > 0) return false;
-          }
-          const { count } = await tx.healAttempt.updateMany({
-            where: { id, orgId, status: "VALIDATED" },
-            data: { status: "PUBLISHING", branch: name },
-          });
-          if (count === 0) return false;
-          await writeAudit(tx, orgId, actor, {
-            action: "attempt.publishing",
-            target: auditTarget("attempt", id),
-            metadata: { branch: name },
-          });
-          return true;
-        });
+        // Serializable, like the dispatch claim: the two can't both miss each other.
+        return retrySerialization(() =>
+          db.$transaction(
+            async (tx) => {
+              const attempt = await tx.healAttempt.findFirst({
+                where: { id, orgId },
+                include: { failure: true },
+              });
+              if (attempt === null) throw new NotFoundError("attempt not found");
+              const { repoId, headBranch } = attempt.failure;
+              if (headBranch !== null) {
+                const newer = newerOnBranch({ ...attempt.failure, headBranch });
+                const pending = await tx.healAttempt.count({
+                  where: {
+                    AND: [inFlightIn(orgId, repoId, Date.now()), { failure: { is: newer } }],
+                  },
+                });
+                if (pending > 0) return false;
+              }
+              const { count } = await tx.healAttempt.updateMany({
+                where: { id, orgId, status: "VALIDATED" },
+                data: { status: "PUBLISHING", branch: name },
+              });
+              if (count === 0) return false;
+              await writeAudit(tx, orgId, actor, {
+                action: "attempt.publishing",
+                target: auditTarget("attempt", id),
+                metadata: { branch: name },
+              });
+              return true;
+            },
+            { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+          ),
+        );
       },
 
       /**
@@ -1105,9 +1093,15 @@ function buildSystemScope(ctx: ScopeContext) {
        * Records the healer run GitHub created for an attempt's dispatch (`return_run_details`).
        * Until it is recorded no runner can open the attempt's session (SPEC §5.4, D16): the run ID
        * is what binds a runner's token to this attempt rather than another one in the same repo.
-       * Recorded once, while the attempt is still waiting for its runner.
+       * Recorded once, while the attempt is still waiting for its runner. With `supersede`, the
+       * same transaction ends the older heals of the attempt's branch (SPEC §9.1, P5.5), so a
+       * dispatch that failed ends nothing and a started one always does (P5.8 L2).
        */
-      async recordDispatch(attemptId: string, runId: bigint) {
+      async recordDispatch(
+        attemptId: string,
+        runId: bigint,
+        options: { supersede?: boolean } = {},
+      ) {
         const id = requireId(attemptId, "attempt");
         const run = githubIdSchema.parse(runId);
         return db.$transaction(async (tx) => {
@@ -1126,6 +1120,16 @@ function buildSystemScope(ctx: ScopeContext) {
             target: auditTarget("attempt", id),
             metadata: { runId: String(run) },
           });
+          if (options.supersede === true) {
+            const failure = await tx.pipelineFailure.findFirstOrThrow({
+              where: { id: attempt.failureId, orgId },
+            });
+            const { headBranch } = failure;
+            if (headBranch !== null) {
+              const older = olderOnBranch({ ...failure, headBranch });
+              await supersedeOlder(tx, orgId, actor, older);
+            }
+          }
           return updated;
         });
       },

@@ -1,12 +1,16 @@
 // A submission must be exactly what the model's recorded edits make of the healed commit (SPEC
 // §5.4, P5.8 M1): anything else on the runner (code under test, a setup step, a command that
 // rewrites files) never reaches a pull request. The edits are the calls the server stored before
-// the runner saw them. The runner says which succeeded, so it can leave one out, never add one.
+// the runner saw them. The runner says which failed; the server checks that each could have, so
+// the runner can neither add an edit nor quietly leave out one the model made, such as a revert.
 // The healer can't delete files, so a deletion is never the model's.
-import { toolCallSchema, type Submission, type ToolCall } from "@pipeheal/shared/protocol";
+import { LIMITS, toolCallSchema, type Submission, type ToolCall } from "@pipeheal/shared/protocol";
 import { z } from "zod";
 
-export type RecordedEdit = Extract<ToolCall, { tool: "apply_edit" | "write_file" }>;
+export type RecordedEdit = Extract<ToolCall, { tool: "apply_edit" | "write_file" }> & {
+  /** What the runner reported. */
+  ok: boolean;
+};
 
 const resultSchema = z.object({ callId: z.string(), ok: z.boolean() });
 
@@ -15,20 +19,24 @@ interface Event {
   payload: unknown;
 }
 
-/** The edits that succeeded, in the order the runner carried them out. */
+/** The edits the runner answered, in the order it carried them out. */
 export function recordedEdits(events: readonly Event[]): RecordedEdit[] {
-  const succeeded = new Set<string>();
+  const answers = new Map<string, boolean>();
   for (const { type, payload } of events) {
     if (type !== "TOOL_RESULT") continue;
     const result = resultSchema.safeParse(payload);
-    if (result.success && result.data.ok) succeeded.add(result.data.callId);
+    if (result.success) answers.set(result.data.callId, result.data.ok);
   }
   const edits: RecordedEdit[] = [];
   for (const { type, payload } of events) {
     if (type !== "TOOL_CALL") continue;
     const call = toolCallSchema.safeParse(payload);
-    if (!call.success || !succeeded.has(call.data.callId)) continue;
-    if (call.data.tool === "apply_edit" || call.data.tool === "write_file") edits.push(call.data);
+    if (!call.success) continue;
+    const ok = answers.get(call.data.callId);
+    if (ok === undefined) continue;
+    if (call.data.tool === "apply_edit" || call.data.tool === "write_file") {
+      edits.push({ ...call.data, ok });
+    }
   }
   return edits;
 }
@@ -50,13 +58,27 @@ export function replayProblem(
   base: (path: string) => string | null,
 ): string | null {
   const rebuilt = new Map<string, string>();
+  const submitted = new Set(files.map((file) => file.path));
   for (const edit of edits) {
-    if (edit.tool === "write_file") {
-      rebuilt.set(edit.path, edit.content);
+    const text = rebuilt.get(edit.path) ?? base(edit.path);
+    const next =
+      edit.tool === "write_file"
+        ? edit.content
+        : text === null
+          ? null
+          : applied(text, edit.oldStr, edit.newStr);
+    if (!edit.ok) {
+      // The runner's own limits: it refuses to read or to leave a file larger than this.
+      const tooLarge =
+        (edit.tool === "apply_edit" &&
+          text !== null &&
+          Buffer.byteLength(text) > LIMITS.fileBytes) ||
+        (next !== null && next.length > LIMITS.fileBytes);
+      if (next !== null && !tooLarge && submitted.has(edit.path)) {
+        return `${edit.path}: an edit reported as failed would have applied`;
+      }
       continue;
     }
-    const text = rebuilt.get(edit.path) ?? base(edit.path);
-    const next = text === null ? null : applied(text, edit.oldStr, edit.newStr);
     if (next === null) return `${edit.path}: the model's edit doesn't apply to the healed commit`;
     rebuilt.set(edit.path, next);
   }

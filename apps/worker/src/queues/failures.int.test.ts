@@ -341,6 +341,34 @@ describe("triage job (SPEC §6.2 steps 1-3)", () => {
     ]);
   });
 
+  it("combines jobs triaged earlier when the failure was left DETECTED (P5.8 L3)", async () => {
+    const { target, repoFullName, githubJobId } = await openFailure();
+    mockToken();
+    mockLog(repoFullName, githubJobId, LOG);
+    await processFailuresJob(triageJob(target), deps().deps);
+    await db.pipelineFailure.update({
+      where: { id: target.failureId },
+      data: { status: "DETECTED", category: null },
+    });
+
+    await processFailuresJob(triageJob(target), deps().deps);
+
+    await expect(
+      db.pipelineFailure.findUniqueOrThrow({ where: { id: target.failureId } }),
+    ).resolves.toMatchObject({ status: "TRIAGED", category: "TYPECHECK" });
+  });
+
+  it("diagnoses a failure without a failed job as unknown (P5.8 L3)", async () => {
+    const { target, failedRunId } = await openFailure();
+    await db.failedJob.deleteMany({ where: { failedRunId } });
+
+    await processFailuresJob(triageJob(target), deps().deps);
+
+    await expect(
+      db.pipelineFailure.findUniqueOrThrow({ where: { id: target.failureId } }),
+    ).resolves.toMatchObject({ status: "TRIAGED", category: "UNKNOWN" });
+  });
+
   it("classifies the job with heuristics, then the failure from its jobs (SPEC §6.2 step 6)", async () => {
     const { target, repoFullName, githubJobId, failedRunId } = await openFailure();
     mockToken();

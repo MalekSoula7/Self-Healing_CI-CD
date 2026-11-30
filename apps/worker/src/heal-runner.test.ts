@@ -38,7 +38,12 @@ const call = (name: string, args: Record<string, unknown>) => ({
 
 function setup(
   answers: OllamaChatResponse[],
-  inputs: HealInputs | null = { brief: BRIEF, policy, startedAt: STARTED },
+  inputs: HealInputs | null = {
+    brief: BRIEF,
+    policy,
+    trustedPolicy: policy,
+    startedAt: STARTED,
+  },
 ) {
   const requests: OllamaChatRequest[] = [];
   const client: OllamaClient = {

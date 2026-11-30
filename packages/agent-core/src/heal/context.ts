@@ -185,7 +185,13 @@ function toolContent(parts: ToolParts, omitted = false): string {
 /** Server feedback: its own tag, which neutralized untrusted text can never produce. */
 function feedback(violations: z.infer<typeof policySchema>["violations"]): string {
   const lines = violations.map((violation) => {
-    const detail = oneLineUntrusted(violation.message, BRIEF_SHARES.feedbackDetail);
+    // A denied-path message quotes the glob, which anyone who can push may have written: it never
+    // appears under the server's own tag (P5.8 L5).
+    const message =
+      violation.ruleId === "paths.deny"
+        ? `${violation.path ?? "A changed path"} matches a denied path.`
+        : violation.message;
+    const detail = oneLineUntrusted(message, BRIEF_SHARES.feedbackDetail);
     return `[${oneLineUntrusted(violation.ruleId, 100)}] ${detail}`;
   });
   return `\n<policy_feedback>\nThe changes so far break these rules. Undo or change them:\n${lines.join("\n")}\n</policy_feedback>`;

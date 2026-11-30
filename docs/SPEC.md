@@ -86,7 +86,7 @@ GitHub does not redeliver failed webhook deliveries on its own, and every waitin
 | `PR_OPENED`, CI unfinished | 6 h | the same |
 | `HEALING` failure whose newest attempt ended | next sweep | `NEEDS_HUMAN`, `NOT_REPRODUCIBLE` or `FAILED` |
 | Flaky re-run with no report | 6 h | `SKIPPED` |
-| Failure still `DETECTED` after its window | 15 min | close the window and queue triage again, hourly, for a day |
+| Failure still `DETECTED` after its window | 15 min | close the window and queue the policy file and triage again, hourly, for a day. Triage with nothing left to read still diagnoses (`unknown` without a failed job) |
 | Failure still `TRIAGED`, dispatch enabled | 15 min | queue the flaky check (which queues dispatch) again, hourly, for a day |
 
 **Redelivery** runs after the sweep: `workflow_run` and `pull_request` events (CI results first) from the last 24 hours that never got a 2xx, or that the worker gave up on. At most 5 attempts per event, after gaps of 10 min, 30 min, 2 h and 6 h, and at most 50 per sweep.
@@ -110,7 +110,7 @@ GitHub does not redeliver failed webhook deliveries on its own, and every waitin
 Before claiming, the dispatcher reads the failing branch's tip.
 
 - **No such branch** (a tag, or deleted), or a merge queue's: `SKIPPED`. Nothing could take the pull request.
-- **The failed commit is the tip:** the claim ends older heals of the branch that have written nothing (`DISPATCHED` to `VALIDATED`), revoking their sessions, and settles older untriaged or waiting failures there. It is one transaction: nothing ends unless the new heal starts. A superseded first attempt leaves its failure `SKIPPED`; a superseded retry leaves it `NEEDS_HUMAN`. "Older" means recorded earlier.
+- **The failed commit is the tip:** the claim stops counting the older heals of the branch that have written nothing (`DISPATCHED` to `VALIDATED`). When the new healer run is recorded, the same transaction ends them, revoking their sessions, and settles older untriaged or waiting failures there, so a dispatch that fails ends nothing. Meanwhile their pull requests wait (the publish claim is refused while a newer heal of the branch is in flight, and the reconciler queues it again). A superseded first attempt leaves its failure `SKIPPED`; a superseded retry leaves it `NEEDS_HUMAN`. "Older" means recorded earlier.
 - **A publish in progress** is left to finish, and holds the repository.
 - **An open pull request** is left to its reviewer.
 - **The tip is another commit** whose failure is `HEALING` or has a PR: this failure is `SKIPPED` as superseded. If the tip hasn't failed, it is healed as usual (the PR needs the failed commit on the branch, §2.5).
@@ -160,7 +160,8 @@ A passing validation queues `publish` on the `submissions` queue.
 
    Then:
    - It fetches each path at `targetSha` with a repository-scoped read-only token, and rebuilds every `Change` from those originals and the uploaded contents. The runner's diff is never used.
-   - Refused:
+   - **Only the model's edits** (P5.8): the stored `apply_edit` and `write_file` calls are replayed over those originals (a retry: over what the earlier attempts left). Refused: any other content or path, an edited path left out, any deletion (the healer has no delete tool), and an edit the runner reported as failed that would have applied. heal-action reads the files before its final checks, so what those rewrite isn't submitted.
+   - Also refused:
      - content git would read as binary;
      - deleting a file that doesn't exist;
      - paths that differ only in case, or a file under a submitted file.
@@ -355,7 +356,7 @@ Rules:
 - **To verify in P5.7:** private repositories on free plans can't configure environments, and GitHub's docs don't say whether a job naming one still runs there with the claim.
 
 **The runner is not a sandbox.** There is no shell tool, but `run_check` executes code the model wrote, and code under test runs as the same user in the same job. So:
-- heal-action exchanges the OIDC token for a session **before** running any customer code (install scripts included), and the gateway rejects a second exchange for the same attempt.
+- heal-action exchanges the OIDC token for a session **before** running any customer code (install scripts included), and the gateway rejects a second exchange for the same attempt and fails the attempt.
 - The session token lives only in heal-action's memory, never in environment variables or files.
 - Checks run as child processes with a scrubbed environment: no `ACTIONS_ID_TOKEN_REQUEST_*`, `ACTIONS_RUNTIME_*` or `GITHUB_TOKEN`.
 - This reduces exposure but is not a security boundary. The boundaries are the healer job's permissions (`contents: read`, `id-token: write`, no secrets), the one-session-per-attempt rule and server-side validation of everything the runner sends.
@@ -370,7 +371,7 @@ The heal action requests an OIDC token with audience `pipeheal` and calls `POST 
 - `run_id` equals the healer run recorded for the attempt, and `run_attempt` is 1 (D16). The dispatcher records the run that `workflow_dispatch` with `return_run_details` returned (`attempts.recordDispatch`); until it does, no session opens. The run ID is what ties a token to this attempt rather than to another healer run in the same repository;
 - the `HealAttempt` is `DISPATCHED`, within the 15-minute dispatch timeout, and has no session yet. The org must be active and the repository enabled; these are re-checked in the same atomic update that opens the session.
 
-It returns an opaque random session token: 32 bytes, stored as SHA-256, bound to that attempt. The session lasts 45 minutes or the attempt's wall-clock budget, whichever is shorter. All later calls use it. Every refusal is the same `401`, and the reason goes to the log only. A second exchange that passes every check (the attempt's own run asking again, which heal-action never does) means something else in the job took or wants the session. The attempt is then failed and its session revoked (`attempt.session_contested` in the audit log).
+It returns an opaque random session token: 32 bytes, stored as SHA-256, bound to that attempt. The session lasts 45 minutes or the attempt's wall-clock budget, whichever is shorter. All later calls use it. Every refusal is the same `401`, and the reason goes to the log only. A second exchange that passes every check (the attempt's own run asking again, which heal-action never does) means something else in the job took or wants the session. The attempt is then failed and its session revoked (`attempt.session_contested` in the audit log), also after its loop ended, as long as no pull request is being written.
 
 ---
 
@@ -521,7 +522,7 @@ Invariants (§8.2) aren't a layer: code enforces them whatever the policy says. 
 
 ### 8.2 Invariants (hard-coded, not configurable)
 - `INV-GITHUB-DIR`: no changes under `.github/**`, nor to `.pipeheal.yml` / `.pipeheal.yaml` (a fix must never change the rules it is checked against; the GitHub client refuses them too). Local action definitions (`**/action.yml`) are protected configs instead: an invariant would make repositories that are actions unfixable
-- `INV-PATH`: every path is safe to check out everywhere: no `.git` or `.gitmodules` at any depth, no name Windows reserves or would read differently (trailing dot or space, `<>:"|?*`), no code point macOS ignores, no Windows 8.3 short name (`ENV~1`) (git's protectNTFS/protectHFS; `@pipeheal/shared/repo-path`, also enforced by the GitHub client)
+- `INV-PATH`: every path is safe to check out everywhere: no `.git`, `.gitmodules` or `.gitattributes` (it could hide the fix from its reviewer) at any depth, no name Windows reserves or would read differently (trailing dot or space, `<>:"|?*`), no code point macOS ignores, no Windows 8.3 short name (`ENV~1`) (git's protectNTFS/protectHFS; `@pipeheal/shared/repo-path`, also enforced by the GitHub client)
 - `INV-SECRETS`: no changes to `.env*`, `**/*.pem`, `**/*.key`, `**/secrets/**`, `**/*.p12`, `*.pfx`, `*.jks`, `*.keystore`, SSH keys (`id_rsa*`, ...), `.npmrc`, `.pypirc`, `.netrc`, `.aws/**`, `.docker/config.json`, `credentials*.json`, `service-account*.json`, `secrets.{yml,yaml,json,toml}`, `.git-credentials`, `.pgpass`, `*.tfvars`, `*.tfstate*`, kubeconfig
 - `INV-FILE-TYPES`: no binary files, symlinks, submodule changes, or file-mode changes
 - `INV-TEST-DELETE`: no deletion or rename of test files (a rename inside a directory glob, or to `.test.ts.off`, can still drop it from what the runner collects; a fix never needs one)
@@ -745,7 +746,7 @@ Every tenant table carries `orgId`. Indexes on (orgId, createdAt) and lookup key
 - `/[org]/policy`: org defaults, custom rules (compile + confirm), effective policy preview with provenance, version history, dry run
 - `/[org]/settings`: members & roles, budgets, billing, audit log
 
-The failure page (P5.6) shows each attempt: its status and why it ended, tokens and model time (no money: D11), the pull request and its outcome, the model's account, the server's checks, the change (the last edit's diff) and every step. Members read it through `failures.timeline`, which never returns a session hash or the uploaded files, and everything is rendered as text. Not yet: live updates by polling, and feedback.
+The failure page (P5.6) shows each attempt: its status and why it ended, tokens and model time (no money: D11), the pull request and its outcome, the model's account, the server's checks, the change (the last edit's diff, as the runner reported it) and every step. Members read it through `failures.timeline`, which never returns a session hash or the uploaded files, and everything is rendered as text. Not yet: live updates by polling, and feedback.
 
 `[org]` is the tenant's GitHub login, which works for organizations and personal accounts alike.
 
@@ -820,6 +821,11 @@ Raised in the 2026-09-27 alignment, to decide in the phase named:
 - **Phase 3 (resolved, D13):** org defaults are split from org guardrails (§8.1); every field has a merge rule (§8.4).
 - **Resolved (D14), was CHECKPOINT 3 from the P3.6 red team:** rules no stated rule covers, each cheap and statically checkable, to add or not: tautological assertions (`expect(true).toBe(true)`, `assert True`, tuple asserts); assertions inside `try/catch` or `except AssertionError`; unawaited `.resolves`/`.rejects`; retry settings (`jest.retryTimes`, `{ retry }`); mocking the module under test; in source, test-environment detection (`VITEST`, `"pytest" in sys.modules`), empty `catch {}`/`except: pass`, test-framework monkeypatching or pytest hooks, `as any`/`as unknown as`, warning filters; imports of packages no manifest declares. Decided in D14: the tricks above become rules, except mocking the module under test and undeclared imports (later, server side); packed lines count as several; doctests count as tests; edits under file-wide suppressions open a draft PR. Still open: checking that a lockfile only moves the bumped packages (Phase 4; the default `frozen` makes it rare).
 - **Phase 4 (from P3.6):** the server must refuse a path whose ancestor isn't a directory in the base tree (writing through a symlinked directory, or under an existing file); treat an empty JUnit baseline (the suite didn't compile) and a missing or zero-test report as "behavioral checks unavailable" or a failure; resolve protected configs' `extends` and local plugins.
+- **From the P5.8 security review and its re-check (2026-11-30):**
+  - **Untrusted code in customer CI (H1, open, a product decision).** A fix is pushed to `pipeheal/*` and a pull request opened before any person reads it, so the customer's CI runs model-written code with whatever secrets those runs get. An instruction injected through a CI log could use that. Options: require, and verify, that runs on `pipeheal/**` get no secrets, deploy rights or write token; or require approval in the dashboard before anything is pushed. A built-in check for network, environment and process access would only be best effort. Decide before `HEAL_DISPATCH` is on outside the sandbox.
+  - **Checkouts that rewrite line endings** (Windows runners with `autocrlf`, `eol=crlf`, LFS or `ident` filters) never match the replay, so their fixes are refused. Onboarding (P6.2) should require an LF checkout in the healer job.
+  - **Generated files** can be collapsed by GitHub in a pull request without any `.gitattributes`, from their header alone.
+  - **Recovery** lists 1,000 stuck failures per sweep, newest first, across organizations, and stops after a day. Order by last attempt if one organization ever crowds out others.
 - **From P5.4 and its security review:**
   - **What counts as a heal (L4, a product decision).** Someone with write access can push commits to PipeHeal's branch, or retarget the PR, before merging: it still records `MERGED`. For the north-star metric, also record whether the merged head was PipeHeal's commit and the base the failing branch.
   - **A GitHub read per event (L5).** Any `pipeheal/*` pull request of the repository is read even when no attempt has its number.

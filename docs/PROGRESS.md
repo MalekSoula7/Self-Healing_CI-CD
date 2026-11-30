@@ -1302,3 +1302,19 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
 - **Review:** no auth, gateway or GitHub change; the new member-visible read has isolation tests and is in P5.8's scope.
 - **Gate:** typecheck, lint, format, 2,587 tests, 13 e2e tests.
 
+## 2026-12-01 · P5.8 security review (open: H1 needs Malek)
+
+- **Review of everything** (at `cfb42ba`): no critical findings; one high (H1), two medium, six low. Clean: tenant isolation, webhooks, rendering, no merge, force or foreign-branch writes, `.github/`, forks, double PRs, caps.
+- **Fixed:**
+  - Only what the model's recorded edits make is committed (SPEC §2.4), so a retry can no longer delete a file.
+  - `.gitattributes` is never written.
+  - A contested session fails the attempt until its PR is being written.
+  - Older heals end only when the new healer run is recorded.
+  - The reconciler recovers lost triage and dispatch jobs.
+  - Ended attempts get no model turns.
+  - `.pipeheal.yml` globs are shown to the model as data only.
+  - Test names and violation messages are redacted before storage.
+- **Re-check of the fixes** found gaps in four of them, all fixed: a failure could still stay DETECTED; repo globs still reached the prompt; two races could open a second PR (one reproduced by a test); redaction merged distinct tests.
+- **Not fixed: H1** (SPEC §15). Keep `HEAL_DISPATCH` off outside the sandbox. P5.8 stays unticked until Malek decides.
+- **Gate:** typecheck, lint, format, 2,626 tests. The 13 e2e tests passed after the first round, on an older installed Chromium: downloading the expected one timed out.
+- **Not verified:** anything against real GitHub or the model (offline).

@@ -121,20 +121,9 @@ export async function dispatchFailure(
     log.info({ reason: claim.reason }, "failure not dispatched");
     return "capped";
   }
-  const { attempt } = claim;
-  const started = await startHealerRun(
-    githubApp,
-    system,
-    repo,
-    target.installationId,
-    attempt,
-    log,
-  );
-  // Only a heal that started ends the older ones (P5.8 L2).
-  if (started === "dispatched" && tip === failure.headSha) {
-    await system.attempts.supersedeFor(attempt.id);
-  }
-  return started;
+  return startHealerRun(githubApp, system, repo, target.installationId, claim.attempt, log, {
+    supersede: tip === failure.headSha,
+  });
 }
 
 /**
@@ -148,6 +137,8 @@ export async function startHealerRun(
   installationId: bigint,
   attempt: { id: string; attemptNo: number; targetSha: string },
   log: Logger,
+  /** Ends the branch's older heals once the run is recorded (§9.1). */
+  options: { supersede?: boolean } = {},
 ): Promise<"dispatched" | "failed"> {
   let runId: bigint | null;
   try {
@@ -181,7 +172,7 @@ export async function startHealerRun(
     log.warn({ attemptId: attempt.id }, "healer dispatch returned no run");
     return "failed";
   }
-  await system.attempts.recordDispatch(attempt.id, runId);
+  await system.attempts.recordDispatch(attempt.id, runId, options);
   log.info(
     { attemptId: attempt.id, attemptNo: attempt.attemptNo, runId: String(runId) },
     "healer dispatched",

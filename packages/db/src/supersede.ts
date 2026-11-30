@@ -2,7 +2,7 @@
 // fails and is about to be healed, older failures there are moot, because the code moved on. Their
 // heals end unless a pull request is open or being opened: that one is a person's to judge.
 // Nothing ends before the new heal's runner is dispatched (P5.8 L2): until then the claim only
-// stops counting them, and their publish waits.
+// stops counting them, and their publish waits. They end in the transaction that records the run.
 import { auditTarget, writeAudit, type Actor } from "./audit";
 import type { Prisma } from "./generated/prisma/client";
 import type { AttemptStatus } from "./generated/prisma/enums";
@@ -55,7 +55,8 @@ export async function supersedeOlder(
   });
   for (const attempt of attempts) {
     const { count } = await tx.healAttempt.updateMany({
-      where: { id: attempt.id, orgId, status: attempt.status },
+      // Any of these: it may have moved on to the next one since it was read.
+      where: { id: attempt.id, orgId, status: { in: SUPERSEDABLE } },
       data: {
         status: "FAILED",
         endReason: SUPERSEDED_REASON,

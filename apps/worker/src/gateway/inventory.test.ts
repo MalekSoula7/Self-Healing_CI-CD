@@ -73,3 +73,19 @@ describe("inventoryRecord and secrets (P5.8 L6)", () => {
     expect(inventoryRecord([cases])).toEqual(record);
   });
 });
+
+describe("inventoryRecord and names that redact alike (P5.8 L6)", () => {
+  it("keeps them as different tests, each with its own outcome", () => {
+    const cases = report(
+      `<testcase classname="login" name="password: empty"/>` +
+        `<testcase classname="login" name="password: missing"><skipped/></testcase>`,
+    );
+
+    const record = inventoryRecord([cases]);
+
+    if (!record.available) throw new Error("test setup: no inventory");
+    expect(record.tests.map(([, outcomes]) => outcomes)).toEqual([["passed"], ["skipped"]]);
+    expect(new Set(record.tests.map(([id]) => id)).size).toBe(2);
+    expect(JSON.stringify(record)).not.toContain("missing");
+  });
+});

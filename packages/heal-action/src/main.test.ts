@@ -199,6 +199,39 @@ describe("run", () => {
     expect(JSON.stringify(state.submissions[0])).not.toContain("diff --git");
   });
 
+  it("submits the files as the edits left them, whatever the final checks rewrite", async () => {
+    await writeFile(
+      join(root, "test.js"),
+      [
+        "const fs = require('fs');",
+        "const text = fs.readFileSync('src/cart.js', 'utf8');",
+        "if (text.includes('reduce')) fs.appendFileSync('src/cart.js', '// formatted');",
+        "process.exit(text.includes('reduce') ? 0 : 1);",
+      ].join(NL),
+    );
+    const state = gateway([
+      {
+        status: "ready",
+        stepSeq: 1,
+        toolCalls: [
+          {
+            callId: "s1c1-abcd1234",
+            tool: "apply_edit",
+            path: "src/cart.js",
+            oldStr: "xs.length",
+            newStr: "xs.reduce((sum, x) => sum + x.price, 0)",
+          },
+        ],
+      },
+      { status: "done", stepSeq: 2, outcome: "submit", reason: "sums prices" },
+    ]);
+
+    expect(await runAction()).toBe(0);
+
+    expect(await readFile(join(root, "src", "cart.js"), "utf8")).toContain("// formatted");
+    expect(JSON.stringify(state.submissions[0])).not.toContain("// formatted");
+  });
+
   it("stops at the reproduction when the failure doesn't reproduce", async () => {
     await writeFile(join(root, "test.js"), "process.exit(0);");
     const state = gateway([

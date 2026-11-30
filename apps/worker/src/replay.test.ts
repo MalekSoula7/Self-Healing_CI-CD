@@ -70,15 +70,33 @@ describe("replayProblem (P5.8 M1)", () => {
     expect(problem(events, files)).toBe(expected);
   });
 
-  it("ignores edits that failed or never ran", () => {
-    const failed = [
-      write("s1c1", "src/sum.ts", "broken"),
-      result("s1c1", false),
-      write("s2c1", "src/other.ts", "never ran"),
+  it("ignores edits that never ran, and failed ones that couldn't have applied", () => {
+    const history = [
+      write("s1c1", "src/sum.ts", "fixed"),
+      result("s1c1"),
+      apply("s2c1", "src/sum.ts", "absent text", "z"),
+      result("s2c1", false),
+      write("s3c1", "src/other.ts", "refused"),
+      result("s3c1", false),
+      write("s4c1", "src/sum.ts", "never ran"),
     ];
 
-    expect(problem(failed, [{ path: "src/sum.ts", content: "broken" }])).toBe(
-      "src/sum.ts wasn't edited by the model",
+    expect(problem(history, [{ path: "src/sum.ts", content: "fixed" }])).toBeNull();
+  });
+
+  it.each([
+    ["write", write("s2c1", "src/sum.ts", "a - b; // a - b")],
+    ["edit", apply("s2c1", "src/sum.ts", "changed", "a - b")],
+  ])("refuses when a revert by %s is reported failed but would have applied", (_name, revert) => {
+    const history = [
+      write("s1c1", "src/sum.ts", "changed"),
+      result("s1c1"),
+      revert,
+      result("s2c1", false),
+    ];
+
+    expect(problem(history, [{ path: "src/sum.ts", content: "changed" }])).toBe(
+      "src/sum.ts: an edit reported as failed would have applied",
     );
   });
 

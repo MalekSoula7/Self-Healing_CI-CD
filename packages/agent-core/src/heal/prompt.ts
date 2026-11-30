@@ -13,34 +13,45 @@ export interface HealRuleLines {
   /** Team guidance, checked by the soft-rule judge before a PR opens. */
   soft: string[];
   /**
-   * Custom rules from the repository's own `.pipeheal.yml`: anyone who can push wrote them, so
-   * they're shown as untrusted data in the brief, never in the system prompt (SPEC §15 L3).
+   * Custom rules and path globs from the repository's own `.pipeheal.yml`: anyone who can push
+   * wrote them, so they're shown as untrusted data in the brief, never in the system prompt
+   * (SPEC §15 L3).
    */
   repoFile: string[];
 }
 
-/**
- * Globs come from policy layers, `.pipeheal.yml` included: shown sanitized. One with spaces could
- * be a sentence aimed at the model, from anyone who can push: it is only counted (P5.8 L5). The
- * policy engine enforces every glob either way.
- */
-function globs(list: readonly string[]): string {
-  const shown = list.filter((glob) => !/\s/.test(glob));
-  const text = shown.map((glob) => oneLineUntrusted(glob, 200)).join(", ");
-  const hidden = list.length - shown.length;
-  if (hidden === 0) return text;
-  const more = `${String(hidden)} more pattern${hidden === 1 ? "" : "s"} (enforced, not shown)`;
-  return shown.length === 0 ? more : `${text}, and ${more}`;
-}
+/** Globs come from policy layers, `.pipeheal.yml` included: shown sanitized. */
+const globs = (list: readonly string[]) =>
+  list.map((glob) => oneLineUntrusted(glob, 200)).join(", ");
 
-/** The effective policy as the model reads it. */
-export function healRuleLines(policy: EffectivePolicy): HealRuleLines {
+/**
+ * The effective policy as the model reads it. `trusted` is the policy without the repository's
+ * `.pipeheal.yml`: a glob only that file asks for can be a sentence aimed at the model, written by
+ * anyone who can push, so it is shown with the file's rules, as data (P5.8 L5). The policy engine
+ * enforces every glob either way.
+ */
+export function healRuleLines(
+  policy: EffectivePolicy,
+  trusted: EffectivePolicy = policy,
+): HealRuleLines {
   const hard = INVARIANTS.map((invariant) => `[${invariant.id}] ${invariant.description}`);
-  if (policy.paths.deny.length > 0) {
-    hard.push(`[paths.deny] Never change these paths: ${globs(policy.paths.deny)}.`);
-  }
+  const repoFile: string[] = [];
+  const denyLine = (list: string[], to: string[]) => {
+    if (list.length > 0) to.push(`[paths.deny] Never change these paths: ${globs(list)}.`);
+  };
+  const ownDeny = new Set(trusted.paths.deny);
+  denyLine(
+    policy.paths.deny.filter((glob) => ownDeny.has(glob)),
+    hard,
+  );
+  denyLine(
+    policy.paths.deny.filter((glob) => !ownDeny.has(glob)),
+    repoFile,
+  );
+  const ownAllow = new Set(trusted.paths.allowAll.map((list) => JSON.stringify(list)));
   for (const allow of policy.paths.allowAll) {
-    hard.push(`[paths.allow] Change only paths matching: ${globs(allow)}.`);
+    const to = ownAllow.has(JSON.stringify(allow)) ? hard : repoFile;
+    to.push(`[paths.allow] Change only paths matching: ${globs(allow)}.`);
   }
   if (policy.protectedConfigs) {
     hard.push(
@@ -80,7 +91,6 @@ export function healRuleLines(policy: EffectivePolicy): HealRuleLines {
   );
 
   const soft: string[] = [];
-  const repoFile: string[] = [];
   for (const rule of policy.customRules) {
     const line = `[${rule.id}] ${oneLineUntrusted(rule.text, 1_000)}`;
     if (rule.layer === "repo-file") repoFile.push(line);

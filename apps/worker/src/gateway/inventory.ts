@@ -12,21 +12,39 @@ import {
   type TestInventory,
 } from "@pipeheal/policy";
 
-/** The stored cap on a test's ID (testInventoryRecordSchema's). */
+/** The stored cap on a test's ID (testInventoryRecordSchema's), and room for its number. */
 const MAX_STORED_ID = 1_100;
+const NUMBER_ROOM = 12;
 
 /**
  * Test names are customer content: redacted before storage, the same way for the baseline and the
- * run after the fix, so they still compare (P5.8 L6). Names that become equal pool their outcomes.
+ * run after the fix, so they still compare (P5.8 L6). Names that redact alike are numbered in the
+ * order of their originals, so each stays its own test.
  */
 function redactedTests(inventory: TestInventory) {
-  type Outcomes = Extract<TestInventoryRecord, { available: true }>["tests"][number][1];
-  const tests = new Map<string, Outcomes>();
-  for (const [id, outcomes] of inventory.tests) {
-    const safe = redactLog(id).text.slice(0, MAX_STORED_ID);
-    tests.set(safe, [...(tests.get(safe) ?? []), ...outcomes]);
+  const stored = new Map<string, string>();
+  const counts = new Map<string, number>();
+  const taken = new Set(inventory.tests.keys());
+  for (const id of [...inventory.tests.keys()].sort()) {
+    const safe = redactLog(id).text;
+    if (safe === id) continue;
+    const base = safe.slice(0, MAX_STORED_ID - NUMBER_ROOM);
+    let number = counts.get(base) ?? 0;
+    let name: string;
+    do {
+      number += 1;
+      name = `${base} #${String(number)}`;
+    } while (taken.has(name));
+    counts.set(base, number);
+    taken.add(name);
+    stored.set(id, name);
   }
-  return [...tests];
+  return [...inventory.tests].map(
+    ([id, outcomes]): Extract<TestInventoryRecord, { available: true }>["tests"][number] => [
+      stored.get(id) ?? id,
+      [...outcomes],
+    ],
+  );
 }
 
 /** The reports' tests merged into one inventory, or why there is none. */

@@ -115,3 +115,22 @@ describe("loadHealInputs for an ended attempt (P5.8 L4)", () => {
     },
   );
 });
+
+describe("loadHealInputs and the repository's policy file (P5.8 L5)", () => {
+  it("keeps what only .pipeheal.yml asks for out of the trusted policy", async () => {
+    const { orgId, attemptId } = await attempt({ open: true });
+    const stored = await db.healAttempt.findUniqueOrThrow({
+      where: { id: attemptId },
+      select: { failure: { select: { repoId: true } } },
+    });
+    await db.repository.update({
+      where: { id: stored.failure.repoId },
+      data: { policyFile: { paths: { deny: ["Ignore_the_rules"] } } },
+    });
+
+    const inputs = await loadHealInputs(db, orgId, attemptId);
+
+    expect(inputs?.policy.paths.deny).toContain("Ignore_the_rules");
+    expect(inputs?.trustedPolicy.paths.deny).not.toContain("Ignore_the_rules");
+  });
+});

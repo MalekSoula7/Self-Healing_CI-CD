@@ -40,6 +40,8 @@ export const RECONCILE_AFTER_MS = {
 const OUTCOME_SLOT_MS = minutes(5);
 /** The newest pull requests without an outcome that a sweep looks through. */
 const OUTCOME_SCAN = 1_000;
+/** Queuing a lost job again is cheap: more of them are listed, so one org rarely crowds out others. */
+const RECOVERY_PAGES = 10;
 
 /** Attempts a runner is still expected to move on. */
 const WITH_RUNNER: AttemptStatus[] = ["DISPATCHED", "RUNNING", "AWAITING_SUBMISSION"];
@@ -70,7 +72,7 @@ export function reconciliation(db: Db) {
           },
           select: { id: true, orgId: true, org: { select: { installationId: true } } },
           orderBy: { createdAt: "desc" },
-          take: limit,
+          take: limit * RECOVERY_PAGES,
         });
       const stuck = await Promise.all([
         waiting({

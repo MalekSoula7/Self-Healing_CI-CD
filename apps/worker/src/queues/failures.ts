@@ -59,8 +59,8 @@ export interface FailureJobs {
    * like triage: each triage (the window's, a late run's) queues its own.
    */
   enqueueFlakyCheck: (target: FailureTarget, key?: string) => Promise<void>;
-  /** Re-reads the repository's `.pipeheal.yml` (P3.7). Idempotent: one job per failure. */
-  enqueuePolicyFile: (target: FailureTarget) => Promise<void>;
+  /** Re-reads the repository's `.pipeheal.yml` (P3.7). Idempotent per `key`, like triage. */
+  enqueuePolicyFile: (target: FailureTarget, key?: string) => Promise<void>;
   /**
    * Dispatches the healer if the failure is healable (P4.8). Idempotent per `key`, like the flaky
    * check that queues it; `delayMs` when a busy repository makes it look again later.
@@ -222,9 +222,9 @@ export function failureJobs(queue: FailuresQueue): FailureJobs {
         ...(delayMs === undefined ? {} : { delay: delayMs }),
       });
     },
-    async enqueuePolicyFile(target) {
+    async enqueuePolicyFile(target, key) {
       await queue.add("policy-file", jobData(target), {
-        jobId: `policy-file-${target.failureId}`,
+        jobId: `policy-file-${target.failureId}${key === undefined ? "" : `-${key}`}`,
       });
     },
     async enqueueTriage(target, key) {

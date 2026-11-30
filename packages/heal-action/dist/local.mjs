@@ -20765,6 +20765,11 @@ async function run(deps) {
     const end = await loop(client, token, workspace, session2, deadline, log2, touched);
     log2(`the loop ended: ${end.outcome} (${printable(end.reason)})`);
     if (end.outcome !== "submit") return 0;
+    const files = await submissionFiles(workspace, touched);
+    if (files.length === 0) {
+      log2("::warning::the model submitted a fix without changing any file");
+      return 1;
+    }
     const checks = [];
     for (const name of FINAL_CHECKS) {
       const result = await check3(
@@ -20774,11 +20779,6 @@ async function run(deps) {
         Math.min(CHECK_TIMEOUT_MS, Math.max(1e3, deadline.getTime() - Date.now()))
       );
       if (result !== null) checks.push(result);
-    }
-    const files = await submissionFiles(workspace, touched);
-    if (files.length === 0) {
-      log2("::warning::the model submitted a fix without changing any file");
-      return 1;
     }
     await client.submit(token, {
       files,

@@ -33,6 +33,8 @@ const NUDGE =
 export interface HealInputs {
   brief: HealBrief;
   policy: EffectivePolicy;
+  /** The policy without the repository's `.pipeheal.yml`: what the system prompt may quote. */
+  trustedPolicy: EffectivePolicy;
   /** When the session opened: the attempt's wall clock starts there. */
   startedAt: Date;
 }
@@ -122,7 +124,7 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
       });
       if (stop !== null) return { done: "stopped", reason: stop, policyChecks };
 
-      const rules = healRuleLines(policy);
+      const rules = healRuleLines(policy, inputs.trustedPolicy);
       const { messages, overBudget } = buildHealMessages({
         systemPrompt: buildHealSystemPrompt(rules),
         brief,
@@ -245,13 +247,17 @@ export async function loadHealInputs(
   const { repo } = failure;
   const commands = attemptCommandsSchema.safeParse(repo.commands);
   const recent = recentChangesRecordSchema.safeParse(failure.recentChanges);
-  const policy = effectivePolicy(await system.policies.layers(repo.id)).policy;
+  const layers = await system.policies.layers(repo.id);
+  const policy = effectivePolicy(layers).policy;
+  const dashboard = { ...layers };
+  delete dashboard.repoFile;
   // A retry works from what CI said about the earlier fix, not from the original logs.
   const feedback =
     attempt.retryOfId === null ? null : retryFeedbackSchema.safeParse(attempt.feedback);
   return {
     startedAt: attempt.sessionOpenedAt,
     policy,
+    trustedPolicy: effectivePolicy(dashboard).policy,
     brief: {
       repo: { fullName: repo.fullName, defaultBranch: repo.defaultBranch, language: repo.language },
       commands: commands.success ? commands.data : {},

@@ -46,7 +46,7 @@ export interface ReconcileDeps {
   githubApp: GitHubApp | null;
   pacing: InstallationPacing;
   submissions: SubmissionsQueue;
-  jobs: Pick<FailureJobs, "enqueueTriage" | "enqueueFlakyCheck">;
+  jobs: Pick<FailureJobs, "enqueuePolicyFile" | "enqueueTriage" | "enqueueFlakyCheck">;
   logger: Logger;
   /** HEAL_DISPATCH: dispatches and retries after red CI start only when true. */
   dispatchEnabled?: boolean;
@@ -90,10 +90,11 @@ export async function reconcile(deps: ReconcileDeps): Promise<void> {
   }
 
   // A job that ran out of retries keeps its ID, so a lost one is queued under a new key, one per
-  // hour. Both jobs are safe to repeat.
+  // hour. These jobs are safe to repeat.
   const again = `reconcile-${String(Math.floor(now.getTime() / 3_600_000))}`;
   await each("untriaged", due.untriaged, async (system, item) => {
     await system.failures.closeWindow(item.failureId);
+    await deps.jobs.enqueuePolicyFile(item, again);
     await deps.jobs.enqueueTriage(item, again);
   });
   // With dispatch off, a triaged failure rests there. The flaky check queues the dispatch.
