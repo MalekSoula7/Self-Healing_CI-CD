@@ -113,7 +113,7 @@ Acceptance: local mode fixes at least 4 of the 6 fixable demo scenarios; both tr
 - [x] **P5.3** Verification: map `workflow_run` on `pipeheal/*` to its attempt by the head SHA of the App's own commit, never by branch name alone, and ignore fork runs; `VERIFIED`, retry-with-feedback, or `NEEDS_HUMAN` + comment; `UNVERIFIED` timeouts and the delivery reconciler (SPEC §2.2).
 - [x] **P5.4** Outcome tracking from `pull_request` closed events.
 - [x] **P5.5** Concurrency and loop protection (SPEC §9.1), with tests for each case.
-- [ ] **P5.6** Failure detail timeline UI: attempts, iterations, tool calls, diff viewer, policy results, PR link, cost.
+- [x] **P5.6** Failure detail timeline UI: attempts, iterations, tool calls, diff viewer, policy results, PR link, cost.
 - [ ] **P5.7** `docs/E2E.md`: a manual end-to-end checklist on the sandbox org, then run it.
 - [ ] **P5.8** Run the `security-reviewer` subagent on everything built so far; fix findings.
 

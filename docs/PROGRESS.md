@@ -1294,3 +1294,11 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
 - **Gate:** typecheck, lint, format, 2,578 tests.
 - **Model offline** (Malek): `heal:local` and the real end-to-end run wait.
 
+## 2026-11-30 · P5.6 failure timeline
+
+- **What it does:** the failure page lists the healing attempts with their steps, change, checks, pull request, outcome, tokens and model time (SPEC §11). Demo data gained a healed failure (`pnpm db:seed`).
+- **Checked in a browser** on a second local server with a temporary session for the seeded demo user in the dev database (removed afterwards). Fixed what it showed: the org header scrolled sideways at phone width. One 404 in the console, probably the missing favicon (not confirmed).
+- **Not done:** polling for live status.
+- **Review:** no auth, gateway or GitHub change; the new member-visible read has isolation tests and is in P5.8's scope.
+- **Gate:** typecheck, lint, format, 2,587 tests, 13 e2e tests.
+

@@ -743,6 +743,8 @@ Every tenant table carries `orgId`. Indexes on (orgId, createdAt) and lookup key
 - `/[org]/policy`: org defaults, custom rules (compile + confirm), effective policy preview with provenance, version history, dry run
 - `/[org]/settings`: members & roles, budgets, billing, audit log
 
+The failure page (P5.6) shows each attempt: its status and why it ended, tokens and model time (no money: D11), the pull request and its outcome, the model's account, the server's checks, the change (the last edit's diff) and every step. Members read it through `failures.timeline`, which never returns a session hash or the uploaded files, and everything is rendered as text. Not yet: live updates by polling, and feedback.
+
 `[org]` is the tenant's GitHub login, which works for organizations and personal accounts alike.
 
 Onboarding workflow selection: list each repo's workflows, pre-select the CI-looking ones (triggered by `push` or `pull_request`, no job with `environment:`, no deploy/release/publish in the name or path), and let the user confirm. Changes later happen on `/[org]/repos/[repo]`.
