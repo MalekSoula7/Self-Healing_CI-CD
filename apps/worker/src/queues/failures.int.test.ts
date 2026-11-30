@@ -1319,7 +1319,21 @@ describe("dispatch job (P4.8)", () => {
       confidence: 0.9,
       summary: "1 failing test",
     });
+    mockToken();
+    // The failed commit is still the branch's tip unless a test says otherwise.
+    mockTip(opened.repoFullName, "a".repeat(40));
     return opened;
+  }
+
+  /** The failing branch's tip on GitHub; null when there is no such branch. */
+  function mockTip(fullName: string, sha: string | null) {
+    github.use(
+      http.get(`https://api.github.com/repos/${fullName}/git/ref/*`, () =>
+        sha === null
+          ? HttpResponse.json({ message: "Not Found" }, { status: 404 })
+          : HttpResponse.json({ ref: "refs/heads/main", object: { sha } }),
+      ),
+    );
   }
 
   /** GitHub's workflow dispatch endpoint for the healer: records each request's body. */
@@ -1416,6 +1430,66 @@ describe("dispatch job (P4.8)", () => {
     expect((await ready.system.failures.get(ready.target.failureId))?.status).toBe("NEEDS_SETUP");
   });
 
+  it("skips a failure whose branch is gone: a tag, or deleted", async () => {
+    const ready = await readyFailure();
+    mockTip(ready.repoFullName, null);
+
+    await processFailuresJob(dispatchJob(ready.target), deps().deps);
+
+    expect(await ready.system.failures.get(ready.target.failureId)).toMatchObject({
+      status: "SKIPPED",
+      skipReason: "the failing branch no longer exists (a tag, or a deleted branch)",
+    });
+    expect(await attemptsOf(ready.target.failureId)).toEqual([]);
+  });
+
+  /** A newer commit on the branch that failed too, in the given state. */
+  async function newerFailure(
+    ready: Awaited<ReturnType<typeof readyFailure>>,
+    status: "HEALING" | "PR_OPENED" | "SKIPPED",
+  ) {
+    const tip = "b".repeat(40);
+    const { failure } = await ready.system.failures.recordFailedRun(ready.repoId, {
+      headSha: tip,
+      headBranch: "main",
+      runId: 99n,
+      runAttempt: 1,
+      workflowId: 1n,
+      workflowName: "CI",
+      workflowPath: ".github/workflows/ci.yml",
+      conclusion: "failure",
+      htmlUrl: null,
+      jobs: [{ githubJobId: 991n, name: "check", failedStep: "Test", htmlUrl: null }],
+    });
+    await db.pipelineFailure.update({ where: { id: failure.id }, data: { status } });
+    mockTip(ready.repoFullName, tip);
+  }
+
+  it.each(["HEALING", "PR_OPENED"] as const)(
+    "steps aside when the branch's newer failure is %s",
+    async (status) => {
+      const ready = await readyFailure();
+      await newerFailure(ready, status);
+
+      await processFailuresJob(dispatchJob(ready.target), deps().deps);
+
+      expect(await ready.system.failures.get(ready.target.failureId)).toMatchObject({
+        status: "SKIPPED",
+        skipReason: "superseded by a newer failure on the branch",
+      });
+    },
+  );
+
+  it("still heals when the newer failure isn't being healed", async () => {
+    const ready = await readyFailure();
+    await newerFailure(ready, "SKIPPED");
+    mockDispatch(ready.repoFullName, () => HttpResponse.json({ workflow_run_id: 778 }));
+
+    await processFailuresJob(dispatchJob(ready.target), deps().deps);
+
+    expect(await attemptsOf(ready.target.failureId)).toHaveLength(1);
+  });
+
   it("waits while a flaky re-run of ours hasn't reported", async () => {
     const ready = await readyFailure();
     await ready.system.failures.claimRerun(ready.failedRunId);
@@ -1466,6 +1540,8 @@ describe("dispatch job (P4.8)", () => {
       maxAttemptsPerFailure: 2,
       maxAttemptsPerDay: 20,
     });
+    // The branch has moved on to a commit that hasn't failed: neither supersedes the other.
+    mockTip(busy.repoFullName, "c".repeat(40));
     const { failure } = await busy.system.failures.recordFailedRun(busy.repoId, {
       headSha: "b".repeat(40),
       headBranch: "main",

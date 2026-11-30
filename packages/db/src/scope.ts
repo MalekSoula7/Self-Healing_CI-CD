@@ -12,6 +12,7 @@ import { attemptRecovery } from "./reconciliation";
 import { attemptRetries, endedFailureStatus, inFlightIn } from "./retries";
 import { attemptVerification } from "./verification";
 import { retrySerialization } from "./serialization";
+import { SUPERSEDABLE, olderOnBranch, supersedeOlder } from "./supersede";
 import { auditChanges, auditTarget, writeAudit, type Actor } from "./audit";
 import type { Db } from "./client";
 import { ConflictError, ForbiddenError, NotFoundError } from "./errors";
@@ -662,8 +663,23 @@ function buildSystemScope(ctx: ScopeContext) {
               ) {
                 return { outcome: "not_ready" as const, status: failure.status };
               }
+              // One heal per repository (D18). Older heals of the same branch that this claim
+              // supersedes don't hold it (P5.5).
+              const older =
+                data.supersede && failure.headBranch !== null
+                  ? olderOnBranch({ ...failure, headBranch: failure.headBranch })
+                  : null;
+              const holding = inFlightIn(orgId, failure.repoId, Date.now());
               const inFlight = await tx.healAttempt.count({
-                where: inFlightIn(orgId, failure.repoId, Date.now()),
+                where:
+                  older === null
+                    ? holding
+                    : {
+                        AND: [
+                          holding,
+                          { NOT: { status: { in: SUPERSEDABLE }, failure: { is: older } } },
+                        ],
+                      },
               });
               if (inFlight > 0) return { outcome: "busy" as const };
               const previous = await tx.healAttempt.count({
@@ -697,6 +713,7 @@ function buildSystemScope(ctx: ScopeContext) {
                 where: { id: failure.id },
                 data: { status: "HEALING" },
               });
+              if (older !== null) await supersedeOlder(tx, orgId, actor, older);
               await writeAudit(tx, orgId, actor, {
                 action: "attempt.dispatched",
                 target: auditTarget("attempt", attempt.id),

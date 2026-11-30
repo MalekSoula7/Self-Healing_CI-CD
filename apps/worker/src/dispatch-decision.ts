@@ -74,6 +74,10 @@ export function dispatchDecision(facts: DispatchFacts, policy: EffectivePolicy):
   const branch = facts.headBranch;
   if (branch === null) return skip("the failed runs have no branch");
   if (branch.startsWith("pipeheal/")) return skip("PipeHeal doesn't heal its own branches");
+  // GitHub's temporary branch: nothing can take a pull request there.
+  if (branch.startsWith("gh-readonly-queue/")) {
+    return skip("the failure ran in a merge queue, not on a branch");
+  }
   if (!inScope(policy.scope.branches, branch))
     return skip("the branch is out of the policy's scope");
 

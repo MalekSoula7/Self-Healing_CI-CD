@@ -106,6 +106,16 @@ describe("dispatchDecision", () => {
     });
   });
 
+  it("skips a merge queue's temporary branch, which can't take a pull request", () => {
+    expect(
+      dispatchDecision(facts({ headBranch: "gh-readonly-queue/main/pr-1-abc" }), policy()),
+    ).toEqual({
+      kind: "settle",
+      status: "SKIPPED",
+      reason: "the failure ran in a merge queue, not on a branch",
+    });
+  });
+
   it("lets GitHub decide when the healer's triggers aren't known", () => {
     expect(
       dispatchDecision(

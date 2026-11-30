@@ -318,6 +318,8 @@ export const dispatchClaimSchema = z.strictObject({
   maxAttemptsPerFailure: z.int().min(1).max(10),
   /** Attempts the organization may start in any 24 hours. */
   maxAttemptsPerDay: z.int().min(1).max(10_000),
+  /** The failure's commit is its branch's tip: older heals on the branch end with this claim. */
+  supersede: z.boolean().default(false),
 });
 export type DispatchClaimInput = z.input<typeof dispatchClaimSchema>;
 

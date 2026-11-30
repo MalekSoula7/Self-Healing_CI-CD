@@ -4,12 +4,15 @@
 // only that run can open its session (§5.4, D16).
 // - It waits while a flaky re-run of ours hasn't reported (the re-run's result triggers triage,
 //   the flaky check and this job again; a re-run that never reports is the §2.2 reconciler's).
+// - Only a branch that still exists is healed (not a tag or a merge queue's), and its newest code
+//   wins (§9.1): a failure on the tip ends older heals there that have no pull request, in the
+//   claim; an older one steps aside when the tip's failure is being healed.
 // - Caps (D18) are checked by the database claim, atomically with creating the attempt. A busy
 //   repository (an attempt in flight) makes the job wait and look again.
 // - The dispatch call is never retried: not knowing whether GitHub started a run, the attempt
 //   fails rather than risk two healer runs. No run ID back: the attempt fails too (no runner
 //   could open its session).
-import { forSystem, type Db, type SystemScope } from "@pipeheal/db";
+import { SUPERSEDED_REASON, forSystem, type Db, type SystemScope } from "@pipeheal/db";
 import { GitHubApiError, GuardError, type GitHubApp } from "@pipeheal/github";
 import { effectivePolicy } from "@pipeheal/policy";
 import type { Logger } from "@pipeheal/shared/logger";
@@ -81,11 +84,35 @@ export async function dispatchFailure(
     return "nothing";
   }
 
+  // Only a branch can take the pull request, and its newest code wins (§9.1).
+  const branch = failure.headBranch ?? "";
+  const reader = await githubApp.readOnlyRepo(target.installationId, repo);
+  let tip: string | null;
+  try {
+    tip = await reader.getBranchSha(branch);
+  } catch (error) {
+    if (!(error instanceof GuardError)) throw error;
+    tip = null;
+  }
+  const skip = async (reason: string): Promise<DispatchOutcome> => {
+    await system.failures.settle(failure.id, { status: "SKIPPED", reason });
+    log.info({ reason }, "failure not dispatched");
+    return "settled";
+  };
+  if (tip === null) return skip("the failing branch no longer exists (a tag, or a deleted branch)");
+  if (tip !== failure.headSha) {
+    const newer = await system.failures.findBySha(repo.id, tip);
+    if (newer?.status === "HEALING" || newer?.status === "PR_OPENED") {
+      return skip(SUPERSEDED_REASON);
+    }
+  }
+
   const claim = await system.attempts.claimDispatch({
     failureId: failure.id,
     failingCheck: decision.failingCheck,
     maxAttemptsPerFailure: policy.limits.maxAttemptsPerFailure,
     maxAttemptsPerDay: MAX_ATTEMPTS_PER_DAY,
+    supersede: tip === failure.headSha,
   });
   if (claim.outcome === "not_ready") return "nothing";
   if (claim.outcome === "busy") return "busy";

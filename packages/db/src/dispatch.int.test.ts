@@ -253,3 +253,132 @@ describe("failures.settle", () => {
     ).resolves.toMatchObject({ status: "HEALING", skipReason: null });
   });
 });
+
+describe("attempts.claimDispatch superseding older heals (P5.5)", () => {
+  const REASON = "superseded by a newer failure on the branch";
+  const claimNewer = (t: Awaited<ReturnType<typeof tenant>>, failureId: string, perDay = 20) =>
+    t.system.attempts.claimDispatch({
+      failureId,
+      failingCheck: "test",
+      maxAttemptsPerFailure: 2,
+      maxAttemptsPerDay: perDay,
+      supersede: true,
+    });
+
+  /** An older failure with an attempt in `status`, then a newer triaged one on the branch. */
+  async function olderThenNewer(status: "RUNNING" | "VALIDATED" | "PUBLISHING" | "PR_OPENED") {
+    const t = await tenant();
+    const older = await t.fail();
+    const first = await t.claim(older.id);
+    if (first.outcome !== "created") throw new Error("test setup: not claimed");
+    await db.healAttempt.update({
+      where: { id: first.attempt.id },
+      data: {
+        status,
+        sessionOpenedAt: new Date(),
+        sessionExpiresAt: new Date(Date.now() + 60_000),
+        sessionTokenHash: sha() + sha().slice(0, 24),
+      },
+    });
+    const newer = await t.fail();
+    const supersede = (perDay?: number) => claimNewer(t, newer.id, perDay);
+    const state = async () => ({
+      attempt: await db.healAttempt.findUniqueOrThrow({ where: { id: first.attempt.id } }),
+      failure: await db.pipelineFailure.findUniqueOrThrow({ where: { id: older.id } }),
+    });
+    return { ...t, older, newer, supersede, state };
+  }
+
+  it.each(["RUNNING", "VALIDATED"] as const)(
+    "ends a %s heal of an older failure and revokes its session",
+    async (status) => {
+      const f = await olderThenNewer(status);
+
+      await expect(f.supersede()).resolves.toMatchObject({ outcome: "created" });
+
+      const { attempt, failure } = await f.state();
+      expect(attempt).toMatchObject({
+        status: "FAILED",
+        endReason: REASON,
+        sessionTokenHash: null,
+      });
+      expect(failure).toMatchObject({ status: "SKIPPED", skipReason: REASON });
+    },
+  );
+
+  it("settles older failures not healed yet", async () => {
+    const t = await tenant();
+    const detected = await t.fail(undefined, false);
+    const triaged = await t.fail();
+    const newer = await t.fail();
+
+    await claimNewer(t, newer.id);
+
+    for (const id of [detected.id, triaged.id]) {
+      expect(await t.system.failures.get(id)).toMatchObject({
+        status: "SKIPPED",
+        skipReason: REASON,
+      });
+    }
+  });
+
+  it("waits for a publish in progress rather than cut it off", async () => {
+    const f = await olderThenNewer("PUBLISHING");
+
+    await expect(f.supersede()).resolves.toEqual({ outcome: "busy" });
+    expect((await f.state()).attempt.status).toBe("PUBLISHING");
+  });
+
+  it("leaves an open pull request to its reviewer", async () => {
+    const f = await olderThenNewer("PR_OPENED");
+    await db.pipelineFailure.update({ where: { id: f.older.id }, data: { status: "PR_OPENED" } });
+
+    await expect(f.supersede()).resolves.toMatchObject({ outcome: "created" });
+
+    expect(await f.state()).toMatchObject({
+      attempt: { status: "PR_OPENED" },
+      failure: { status: "PR_OPENED" },
+    });
+  });
+
+  it("ends nothing when the new heal can't start", async () => {
+    const f = await olderThenNewer("RUNNING");
+
+    await expect(f.supersede(1)).resolves.toMatchObject({ outcome: "capped" });
+    expect((await f.state()).attempt.status).toBe("RUNNING");
+  });
+
+  it("leaves newer failures, other branches and other repositories alone", async () => {
+    const t = await tenant();
+    const branch = await t.fail();
+    await db.pipelineFailure.update({
+      where: { id: branch.id },
+      data: { headBranch: "release" },
+    });
+    const elsewhere = await t.fail(t.other.id);
+    const mine = await t.fail();
+    const later = await t.fail();
+
+    await claimNewer(t, mine.id);
+
+    for (const id of [later.id, elsewhere.id, branch.id]) {
+      expect((await t.system.failures.get(id))?.status).toBe("TRIAGED");
+    }
+  });
+
+  it("hands a superseded retry's failure to a person: its pull request is open", async () => {
+    const t = await tenant();
+    const older = await t.fail();
+    const first = await t.claim(older.id);
+    if (first.outcome !== "created") throw new Error("test setup: not claimed");
+    await db.healAttempt.update({
+      where: { id: first.attempt.id },
+      data: { retryOfId: first.attempt.id },
+    });
+    const newer = await t.fail();
+
+    await claimNewer(t, newer.id);
+
+    expect((await t.system.failures.get(older.id))?.status).toBe("NEEDS_HUMAN");
+  });
+});
