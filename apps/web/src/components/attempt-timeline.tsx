@@ -78,7 +78,9 @@ export function AttemptTimeline({ attempt }: { attempt: Attempt }) {
 
       {diff === null ? null : (
         <details>
-          <summary className="cursor-pointer text-sm font-medium">Changes</summary>
+          <summary className="cursor-pointer text-sm font-medium">
+            Changes, as the healer reported them
+          </summary>
           <pre className={BLOCK}>{diff}</pre>
         </details>
       )}

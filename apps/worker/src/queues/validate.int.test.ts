@@ -84,10 +84,48 @@ function mockGitHub(fullName: string, files: Record<string, string>) {
   return read;
 }
 
+type Edit =
+  | { tool: "write_file"; path: string; content: string }
+  | { tool: "apply_edit"; path: string; oldStr: string; newStr: string };
+
+/** The timeline of a model that made `edits`, each one reported as done. */
+async function recordEdits(orgId: string, attemptId: string, edits: readonly Edit[]) {
+  await db.agentEvent.createMany({
+    data: edits.flatMap((call, index) => {
+      const callId = `s1c${String(index + 1)}`;
+      const at = { orgId, attemptId };
+      return [
+        {
+          ...at,
+          stepSeq: 1,
+          seq: index * 2 + 1,
+          type: "TOOL_CALL" as const,
+          payload: { callId, ...call },
+        },
+        {
+          ...at,
+          stepSeq: 2,
+          seq: index * 2 + 2,
+          type: "TOOL_RESULT" as const,
+          payload: { callId, ok: true, output: "diff --git", truncated: false },
+        },
+      ];
+    }),
+  });
+}
+
+/** The edits that make the uploaded files: the model wrote each one whole. */
+const writes = (files: readonly ({ path: string } & ({ content: string } | { deleted: true }))[]) =>
+  files.flatMap((file): Edit[] =>
+    "content" in file ? [{ tool: "write_file", path: file.path, content: file.content }] : [],
+  );
+
 /** An attempt whose runner uploaded `files`; it is VALIDATING unless told otherwise. */
 async function submitted(
   files: { path: string; content: string }[],
   status: "VALIDATING" | "RUNNING" = "VALIDATING",
+  /** What the model did; by default, exactly what was uploaded. */
+  edits: readonly Edit[] = writes(files),
 ) {
   const login = `V${randomUUID().replaceAll("-", "").slice(0, 20)}`;
   const org = await installations(db, "test").upsert({
@@ -126,6 +164,7 @@ async function submitted(
       baselineTests: { available: true, tests: [["sum::adds", ["failed"]]] },
     },
   });
+  await recordEdits(org.id, attempt.id, edits);
   await system.attempts.acceptSubmission(attempt.id, {
     requestHash: "e".repeat(64),
     files,
@@ -211,6 +250,37 @@ describe("validate job (P5.1c)", () => {
     await expect(
       db.pipelineFailure.findUniqueOrThrow({ where: { id: target.failureId } }),
     ).resolves.toMatchObject({ status: "FAILED" });
+  });
+
+  it("rebuilds the model's edits on GitHub's copy", async () => {
+    const target = await submitted([{ path: "src/sum.ts", content: FIXED }], "VALIDATING", [
+      { tool: "apply_edit", path: "src/sum.ts", oldStr: "a - b", newStr: "a + b" },
+    ]);
+    mockGitHub(target.fullName, { "src/sum.ts": BUGGY });
+
+    await processValidationJob(job(target), deps());
+
+    await expect(
+      db.healAttempt.findUniqueOrThrow({ where: { id: target.attemptId } }),
+    ).resolves.toMatchObject({ status: "VALIDATED" });
+  });
+
+  it("refuses a file holding more than the model's edits (P5.8 M1)", async () => {
+    const tampered = `${FIXED}export const extra = 1;\n`;
+    const target = await submitted([{ path: "src/sum.ts", content: tampered }], "VALIDATING", [
+      { tool: "write_file", path: "src/sum.ts", content: FIXED },
+    ]);
+    mockGitHub(target.fullName, { "src/sum.ts": BUGGY });
+
+    await processValidationJob(job(target), deps());
+
+    await expect(
+      db.healAttempt.findUniqueOrThrow({ where: { id: target.attemptId } }),
+    ).resolves.toMatchObject({
+      status: "REJECTED",
+      endReason: "src/sum.ts isn't what the model's edits make it",
+    });
+    expect(published.map((job) => job.attemptId)).not.toContain(target.attemptId);
   });
 
   it("does nothing for an attempt that isn't VALIDATING (no GitHub call)", async () => {
@@ -313,6 +383,7 @@ async function retried(
       baselineTests: { available: true, tests: [] },
     },
   });
+  await recordEdits(target.orgId, attemptId, writes(files));
   await target.system.attempts.acceptSubmission(attemptId, {
     requestHash: "f".repeat(64),
     files,
@@ -378,7 +449,7 @@ describe("validate job: a retry (P5.3d)", () => {
     expect(await stored(target.attemptId)).toMatchObject({ status: "REJECTED" });
   });
 
-  it("accepts a retry that removes a file the first attempt added", async () => {
+  it("refuses a retry that removes a file: the healer can't delete (P5.8 M1)", async () => {
     const target = await retried(
       [
         { path: "src/sum.ts", content: FIXED },
@@ -391,8 +462,8 @@ describe("validate job: a retry (P5.3d)", () => {
     await processValidationJob(job(target), deps());
 
     expect(await stored(target.attemptId)).toMatchObject({
-      status: "VALIDATED",
-      validation: { changedFiles: 1 },
+      status: "REJECTED",
+      endReason: "src/extra.ts is deleted, which the healer can't do",
     });
   });
 

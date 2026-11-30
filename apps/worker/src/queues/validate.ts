@@ -1,6 +1,7 @@
 // Validating a submission (SPEC §2 step 10, P5.1c), the `submissions` queue's job. The server
 // fetches each submitted path at the target commit itself (a repository-scoped, read-only token),
-// rebuilds the diff from those originals and the uploaded contents, and runs the full policy:
+// refuses a submission that isn't exactly what the model's recorded edits make of those originals
+// (`replay`, P5.8 M1), rebuilds the diff from them and runs the full policy:
 // static checks, the behavioral comparison with the step-1 baseline, the checks the runner
 // reported, then (only when all of that passed, to spare the GPU) the AI judge on the team's
 // judge rules. The attempt ends VALIDATED or REJECTED with what was found; it never stays
@@ -24,6 +25,7 @@ import {
 } from "@pipeheal/shared/protocol";
 import { ZodError } from "zod";
 import { judgeSubmission, type JudgeModel } from "../judge-model";
+import { recordedEdits, replayProblem } from "../replay";
 import { checkSubmission, submissionDigest, withJudge } from "../submission-check";
 import type { ValidationJob } from "./submissions";
 
@@ -116,6 +118,18 @@ async function compared(
   };
 }
 
+/** A path's text at the commit this attempt edited: an earlier attempt's, else the original. */
+function textBefore(
+  path: string,
+  earlier: Compared["earlier"],
+  originals: ReadonlyMap<string, FileAtRef | null>,
+): string | null {
+  const before = earlier.get(path);
+  if (before !== undefined) return "deleted" in before ? null : before.content;
+  const original = originals.get(path);
+  return original?.kind === "text" ? original.content : null;
+}
+
 /** Whether a file differs from what the retried commit already holds at its path. */
 function changesParent(
   file: Submission["files"][number],
@@ -181,12 +195,11 @@ export async function validateSubmission(
   }
   const { originalSha, baseline, earlier } = whole;
   const { policy } = effectivePolicy(await system.policies.layers(repo.id));
-  // Cheap refusals before fetching anything (review M5). Only a deletion of a path an earlier
-  // attempt touched may turn out to be no change at all, so only those aren't counted yet.
-  const counted = whole.files.filter((file) => !("deleted" in file && earlier.has(file.path)));
-  if (counted.length > policy.limits.maxFilesChanged) {
+  // Cheap refusals before fetching anything (review M5).
+  const { files } = whole;
+  if (files.length > policy.limits.maxFilesChanged) {
     await reject(
-      `the submission changes ${String(counted.length)} files; the policy allows ${String(policy.limits.maxFilesChanged)}`,
+      `the submission changes ${String(files.length)} files; the policy allows ${String(policy.limits.maxFilesChanged)}`,
     );
     return;
   }
@@ -194,8 +207,17 @@ export async function validateSubmission(
   // The originals, as GitHub has them at the healed commit: never what the runner says.
   const client = await deps.githubApp.readOnlyRepo(found.org.installationId, repo);
   const originals = new Map<string, FileAtRef | null>();
-  for (const file of whole.files) {
+  for (const file of files) {
     originals.set(file.path, await client.getFileAtRef(file.path, originalSha));
+  }
+  // Only the model's own edits are ever committed.
+  const edits = recordedEdits(await system.attempts.history(found.id));
+  const tampered = replayProblem(edits, stored.files, (path) =>
+    textBefore(path, earlier, originals),
+  );
+  if (tampered !== null) {
+    await reject(tampered);
+    return;
   }
   if (
     found.retryOfId !== null &&
@@ -204,12 +226,6 @@ export async function validateSubmission(
     await reject("the retry changes nothing");
     return;
   }
-  // A file an earlier attempt added and this one removes is no change at all.
-  const files =
-    found.retryOfId === null
-      ? whole.files
-      : whole.files.filter((file) => !("deleted" in file && originals.get(file.path) === null));
-
   const checked = checkSubmission(
     {
       files,
