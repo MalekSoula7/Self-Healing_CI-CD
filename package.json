@@ -14,6 +14,7 @@
     "dev:webhooks": "tsx --env-file-if-exists=.env scripts/dev-webhooks.ts",
     "break": "tsx scripts/break.ts",
     "heal:local": "tsx --env-file-if-exists=.env scripts/heal-local.ts",
+    "repo:commands": "tsx --env-file-if-exists=.env scripts/repo-commands.ts",
     "typecheck": "tsc -p tsconfig.json && turbo run typecheck",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",

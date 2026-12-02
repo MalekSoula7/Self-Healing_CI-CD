@@ -732,6 +732,13 @@ const crossOrgCases: Record<string, () => Promise<void>> = {
     const found = await installs.findByInstallationId(a.org.installationId);
     expect(found?.id).toBe(a.org.id);
   },
+  "installations.findBySlug": async () => {
+    await expect(installs.findBySlug(a.org.slug)).resolves.toMatchObject({ id: a.org.id });
+    await expect(installs.findBySlug(a.org.slug.toUpperCase())).resolves.toMatchObject({
+      id: a.org.id,
+    });
+    await expect(installs.findBySlug("no such org")).resolves.toBeNull();
+  },
   "installations.upsert": async () => {
     await installs.upsert({
       githubAccountId: a.org.githubAccountId,
@@ -801,6 +808,7 @@ const readOnlyHelpers = [
   "members.list",
   "audit.list",
   "installations.findByInstallationId",
+  "installations.findBySlug",
   "installations.ownerCandidates",
   "runnerSessions.find",
   "runnerSessions.authenticate",

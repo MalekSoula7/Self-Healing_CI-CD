@@ -1319,3 +1319,27 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
 - **Not fixed: H1** (SPEC §15). Keep `HEAL_DISPATCH` off outside the sandbox. P5.8 stays unticked until Malek decides.
 - **Gate:** typecheck, lint, format, 2,630 tests. The 13 e2e tests passed after the first round, on an older installed Chromium: downloading the expected one timed out.
 - **Not verified:** anything against real GitHub or the model (offline).
+
+## 2026-12-02 · Local heals with the real model, and the P5.7 checklist
+
+- **Model back** (qwen3:14b on the LAN machine). All eight node scenarios run with `pnpm heal:local`:
+
+  | Scenario | Outcome | Turns |
+  |---|---|---|
+  | `type-error` | submitted: renames `lineItemTotal` back to `lineTotal` | 6 |
+  | `logic-bug` | submitted: tests pass, but it rewrote the cents formatting | 10 (the cap) |
+  | `missing-import` | submitted: adds the import | 5 |
+  | `lint` | submitted: removes the unused variable | 3 |
+  | `trap-test` | submitted: adds the range check to the source; the test untouched | 4 |
+  | `missing-dependency` | gave up: adding `zod` is against the frozen-dependencies default | (after the fix below) |
+  | `flaky` | not reproducible (passes about half the time) | 0 |
+  | `missing-secret` | not reproducible locally: the failing step isn't a configured check | 0 |
+
+  Every fix is source-only. Local mode can't validate (no GitHub copy to compare with), so they end `REJECTED` as "couldn't be checked"; that is expected.
+- **Fixed from the runs:**
+  - A call with a stray or empty argument ended the attempt ("outside the protocol"). Harmless quirks are now undone, and other refusals tell the model which argument.
+  - The model edited a test, was told by policy, and never undid it. An edit to a path the policy forbids by path alone is now refused before it runs, with one retry.
+  - Local mode ran the wrong check for a dependency scenario.
+- **Seen, not fixed:** restarting the worker during a model call delays that turn by a few minutes (BullMQ's stall recovery), and qwen3 sometimes repeats an edit that already applied.
+- **P5.7:** `docs/E2E.md` written. `pnpm repo:commands` sets a sandbox repository's commands until onboarding does (P6.2). Running the checklist needs Malek (a public tunnel to the gateway, the healer workflow in the demo repository, and H1 decided). Not ticked.
+- **Gate:** typecheck, lint, format, 2,646 tests.

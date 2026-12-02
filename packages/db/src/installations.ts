@@ -52,6 +52,13 @@ export function installations(db: Db, component: string) {
       return db.organization.findUnique({ where: { installationId: parsed.data } });
     },
 
+    /** An organization by its URL slug, for development scripts that name it (e.g. repo:commands). */
+    async findBySlug(slug: string) {
+      const parsed = z.string().trim().min(1).max(100).safeParse(slug);
+      if (!parsed.success) return null;
+      return db.organization.findUnique({ where: { slug: parsed.data.toLowerCase() } });
+    },
+
     /**
      * Creates the tenant for a new installation, or updates it (reinstall, new installation ID,
      * renamed login). The organization becomes ACTIVE.
