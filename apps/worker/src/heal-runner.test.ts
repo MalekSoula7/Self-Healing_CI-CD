@@ -194,6 +194,36 @@ describe("healTurnRunner", () => {
     expect(requests[1]?.messages.at(-1)?.content).toContain("read_file: lines");
   });
 
+  it("refuses an edit to a test before it runs, and takes the source edit that follows", async () => {
+    const testEdit = call("apply_edit", { path: "test/cart.test.ts", old_str: "a", new_str: "b" });
+    const { requests, next } = setup([
+      answer({ tool_calls: [call("read_file", { path: "src/cart.ts" }), testEdit] }),
+      answer({
+        tool_calls: [call("apply_edit", { path: "src/cart.ts", old_str: "a", new_str: "b" })],
+      }),
+    ]);
+
+    expect(await next([START])).toMatchObject({
+      toolCalls: [{ tool: "apply_edit", path: "src/cart.ts" }],
+    });
+    const nudge = requests[1]?.messages.at(-1)?.content ?? "";
+    expect(nudge).toContain("[tests.mode] test/cart.test.ts is a test file");
+    expect(nudge).toContain("Nothing was run");
+  });
+
+  it("stops when the model keeps editing a path the policy forbids", async () => {
+    const testEdit = call("write_file", { path: "test/cart.test.ts", content: "x" });
+    const { next } = setup([
+      answer({ tool_calls: [testEdit] }),
+      answer({ tool_calls: [testEdit] }),
+    ]);
+
+    expect(await next([START])).toMatchObject({
+      done: "stopped",
+      reason: "the model kept editing paths the policy forbids",
+    });
+  });
+
   it("stops when the model still calls no tool, or calls one that doesn't exist", async () => {
     const silent = setup([answer({ content: "hmm" }), answer({ content: "still" })]);
     const wrong = setup([

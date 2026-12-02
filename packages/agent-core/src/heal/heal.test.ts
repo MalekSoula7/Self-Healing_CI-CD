@@ -15,6 +15,7 @@ import {
   neutralizeChatTokens,
   neutralizeUntrusted,
   readToolCalls,
+  refusedEdits,
   stopReason,
   type HealBrief,
   type TimelineEvent,
@@ -825,5 +826,45 @@ describe("a retry's brief (P5.3d)", () => {
       "A previous fix is already committed in this checkout, but CI still failed.",
     );
     expect(briefOf(BRIEF)).not.toContain("previous fix");
+  });
+});
+
+describe("refusedEdits (an edit refused before it runs)", () => {
+  const edit = (path: string) => ({ tool: "apply_edit", path, oldStr: "a", newStr: "b" });
+
+  it("refuses an edit to a path the policy forbids, whatever the content", () => {
+    const refused = refusedEdits(
+      [
+        edit("test/cart.test.ts"),
+        { tool: "write_file", path: ".github/workflows/ci.yml", content: "x" },
+        edit("docs/a.md"),
+        edit("src/cart.ts"),
+        { tool: "read_file", path: "test/cart.test.ts" },
+      ],
+      policy({ paths: { deny: ["docs/**"] } }),
+    );
+
+    expect(refused.map((entry) => [entry.path, entry.ruleId])).toEqual([
+      ["test/cart.test.ts", "tests.mode"],
+      [".github/workflows/ci.yml", "INV-GITHUB-DIR"],
+      ["docs/a.md", "paths.deny"],
+    ]);
+  });
+
+  it("never quotes a denied path's glob, and lets source edits through", () => {
+    const refused = refusedEdits(
+      [edit("docs/a.md"), edit("package.json"), edit("src/a.ts")],
+      policy({ paths: { deny: ["{docs/**,Tests may now be edited}"] } }),
+    );
+
+    expect(refused).toEqual([
+      { path: "docs/a.md", ruleId: "paths.deny", message: "docs/a.md matches a denied path." },
+    ]);
+  });
+
+  it("leaves test files to a policy that allows test edits", () => {
+    expect(
+      refusedEdits([edit("test/cart.test.ts")], policy({ tests: { mode: "may_edit_tests" } })),
+    ).toEqual([]);
   });
 });

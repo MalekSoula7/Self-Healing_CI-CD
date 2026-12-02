@@ -11,6 +11,9 @@ import {
   editViolations,
   healRuleLines,
   readToolCalls,
+  oneLineUntrusted,
+  refusedEdits,
+  type RefusedEdit,
   renderRecentChanges,
   stopReason,
   type HealBrief,
@@ -29,6 +32,16 @@ export const HEAL_ANSWER_TOKENS = 4_096;
 const EDIT_TOOLS = new Set(["apply_edit", "write_file"]);
 const NUDGE =
   "Answer by calling exactly one of the tools: a next step, submit_fix when the fix is verified, or give_up with a diagnosis.";
+
+/** Edits refused before they ran: the model's own paths, one line each, as untrusted text. */
+function refusalNudge(refused: readonly RefusedEdit[]): string {
+  const lines = refused.map((entry) => `[${entry.ruleId}] ${oneLineUntrusted(entry.message, 300)}`);
+  return [
+    "PipeHeal refused these edits before they ran. Nothing was run from that answer, so there is nothing to undo:",
+    ...lines,
+    `Fix the failure without them: change the source code the failing check tests. ${NUDGE}`,
+  ].join(String.fromCharCode(10));
+}
 
 export interface HealInputs {
   brief: HealBrief;
@@ -183,9 +196,11 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
           },
           "heal model answered",
         );
+        const refused = read.kind === "calls" ? refusedEdits(read.calls, policy) : [];
         const result = ((): TurnResult | null => {
           switch (read.kind) {
             case "calls":
+              if (refused.length > 0) return null;
               return { toolCalls: read.calls, model, policyChecks };
             case "submit":
               return {
@@ -220,16 +235,22 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
         })();
         if (result !== null) return result;
         if (attempt === 2) {
-          return { done: "stopped", reason: "the model didn't call a tool", model, policyChecks };
+          const reason =
+            refused.length > 0
+              ? "the model kept editing paths the policy forbids"
+              : "the model didn't call a tool";
+          return { done: "stopped", reason, model, policyChecks };
         }
         conversation.push(
           { role: "assistant", content: response.message.content },
           {
             role: "user",
             content:
-              read.kind === "invalid"
-                ? `PipeHeal refused that call (${read.reason}). ${NUDGE}`
-                : NUDGE,
+              refused.length > 0
+                ? refusalNudge(refused)
+                : read.kind === "invalid"
+                  ? `PipeHeal refused that call (${read.reason}). ${NUDGE}`
+                  : NUDGE,
           },
         );
       }
