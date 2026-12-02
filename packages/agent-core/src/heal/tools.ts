@@ -2,7 +2,7 @@
 // the model's calls read back into the runner protocol's shape. Model output is untrusted: this
 // only maps names and arguments; the protocol's schema validates every call on the server
 // (apps/worker turns queue) before a runner sees it. submit_fix and give_up end the loop.
-import { LIMITS } from "@pipeheal/shared/protocol";
+import { LIMITS, toolCallSchema } from "@pipeheal/shared/protocol";
 import { z } from "zod";
 
 interface ToolDefinition {
@@ -307,14 +307,53 @@ function endOrCalls(calls: { name: string; args: Record<string, unknown> }[]): T
   }
   const unknown = calls.find((call) => !RUNNER_TOOLS.has(call.name));
   if (unknown !== undefined) return { kind: "invalid", reason: "a tool that doesn't exist" };
-  return {
-    kind: "calls",
-    // `tool` last: an argument named "tool" can't change which tool runs.
-    calls: calls.map(({ name, args }) => ({
-      ...Object.fromEntries(
-        Object.entries(args).map(([key, value]) => [TO_PROTOCOL[key] ?? key, value]),
-      ),
-      tool: name,
-    })),
-  };
+  // `tool` last: an argument named "tool" can't change which tool runs.
+  const mapped = calls.map(({ name, args }) => ({ ...protocolArguments(args), tool: name }));
+  for (const call of mapped) {
+    const problem = protocolProblem(call);
+    if (problem !== null) return { kind: "invalid", reason: problem };
+  }
+  return { kind: "calls", calls: mapped };
+}
+
+/** Line numbers and depths the protocol takes as integers. */
+const INTEGER_ARGUMENTS = new Set(["start", "end", "depth"]);
+
+/**
+ * The model's arguments in the protocol's names, with two harmless quirks undone (seen with
+ * qwen3): an optional argument sent empty or null is left out, and a number sent as digits is a
+ * number. Everything else is validated as it is.
+ */
+function protocolArguments(args: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(args)) {
+    if (value === null || value === "") continue;
+    out[TO_PROTOCOL[key] ?? key] =
+      INTEGER_ARGUMENTS.has(key) && typeof value === "string" && /^\d{1,9}$/.test(value)
+        ? Number(value)
+        : value;
+  }
+  return out;
+}
+
+/**
+ * Why the protocol refuses a call, in words the model can act on (the tool and the argument it
+ * named), or null. The server validates again with the real call ID; this only lets the model fix
+ * its call instead of ending the attempt.
+ */
+function protocolProblem(call: Record<string, unknown>): string | null {
+  const parsed = toolCallSchema.safeParse({ ...call, callId: "check" });
+  if (parsed.success) return null;
+  const tool = typeof call.tool === "string" ? call.tool : "a tool";
+  const [issue] = parsed.error.issues;
+  const keys =
+    issue?.code === "unrecognized_keys" ? issue.keys : issue === undefined ? [] : [issue.path[0]];
+  const named = keys
+    .filter((key): key is string => typeof key === "string")
+    .map((key) => FROM_PROTOCOL[key] ?? key)
+    .map((key) => key.replace(/[^A-Za-z0-9_]/g, "").slice(0, 40))
+    .join(", ");
+  const what =
+    issue?.code === "unrecognized_keys" ? "isn't an argument it takes" : "is missing or invalid";
+  return `${tool}: ${named === "" ? "its arguments" : named} ${what}`;
 }

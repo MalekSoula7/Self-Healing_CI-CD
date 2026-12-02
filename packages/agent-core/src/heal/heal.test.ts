@@ -287,6 +287,42 @@ describe("readToolCalls", () => {
     });
   });
 
+  it("reads number-like and empty optional arguments as the protocol takes them", () => {
+    expect(
+      readToolCalls([
+        call("read_file", { path: "src/a.ts", start: "3", end: 9 }),
+        call("run_check", { name: "test", target: "" }),
+        call("search_code", { pattern: "total", glob: null }),
+      ]),
+    ).toEqual({
+      kind: "calls",
+      calls: [
+        { path: "src/a.ts", start: 3, end: 9, tool: "read_file" },
+        { name: "test", tool: "run_check" },
+        { pattern: "total", tool: "search_code" },
+      ],
+    });
+  });
+
+  it.each([
+    [
+      "an argument the tool doesn't take",
+      call("read_file", { path: "a.ts", lines: "1-5" }),
+      "read_file: lines",
+    ],
+    [
+      "a missing argument",
+      call("apply_edit", { path: "a.ts", new_str: "x" }),
+      "apply_edit: old_str",
+    ],
+    ["a check that doesn't exist", call("run_check", { name: "deploy" }), "run_check: name"],
+  ])("refuses %s, saying which one", (_case, raw, said) => {
+    const read = readToolCalls([raw]);
+
+    expect(read.kind).toBe("invalid");
+    expect(read.kind === "invalid" ? read.reason : "").toContain(said);
+  });
+
   it("finds no call in an empty or missing list", () => {
     expect(readToolCalls(undefined)).toEqual({ kind: "none" });
     expect(readToolCalls([])).toEqual({ kind: "none" });

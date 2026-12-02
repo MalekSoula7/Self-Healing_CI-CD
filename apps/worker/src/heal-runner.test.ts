@@ -182,6 +182,18 @@ describe("healTurnRunner", () => {
     expect(requests[1]?.messages.at(-1)?.content).toMatch(/calling exactly one of the tools/);
   });
 
+  it("tells the model why its call was refused, then takes the corrected one", async () => {
+    const { requests, next } = setup([
+      answer({ tool_calls: [call("read_file", { path: "src/cart.ts", lines: "1-5" })] }),
+      answer({ tool_calls: [call("read_file", { path: "src/cart.ts" })] }),
+    ]);
+
+    expect(await next([START])).toMatchObject({
+      toolCalls: [{ tool: "read_file", path: "src/cart.ts" }],
+    });
+    expect(requests[1]?.messages.at(-1)?.content).toContain("read_file: lines");
+  });
+
   it("stops when the model still calls no tool, or calls one that doesn't exist", async () => {
     const silent = setup([answer({ content: "hmm" }), answer({ content: "still" })]);
     const wrong = setup([

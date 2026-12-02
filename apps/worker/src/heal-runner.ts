@@ -224,7 +224,13 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
         }
         conversation.push(
           { role: "assistant", content: response.message.content },
-          { role: "user", content: NUDGE },
+          {
+            role: "user",
+            content:
+              read.kind === "invalid"
+                ? `PipeHeal refused that call (${read.reason}). ${NUDGE}`
+                : NUDGE,
+          },
         );
       }
       return { done: "stopped", reason: "the model didn't call a tool", policyChecks };
