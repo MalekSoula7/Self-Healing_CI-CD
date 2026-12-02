@@ -288,6 +288,21 @@ describe("readToolCalls", () => {
     });
   });
 
+  it("keeps an empty required argument: an edit may delete text", () => {
+    expect(
+      readToolCalls([call("apply_edit", { path: "src/a.ts", old_str: "debug();", new_str: "" })]),
+    ).toEqual({
+      kind: "calls",
+      calls: [{ path: "src/a.ts", oldStr: "debug();", newStr: "", tool: "apply_edit" }],
+    });
+  });
+
+  it("reads inherited names as plain argument names", () => {
+    const read = readToolCalls([call("read_file", { path: "a.ts", constructor: "x" })]);
+
+    expect(read).toMatchObject({ kind: "invalid" });
+  });
+
   it("reads number-like and empty optional arguments as the protocol takes them", () => {
     expect(
       readToolCalls([

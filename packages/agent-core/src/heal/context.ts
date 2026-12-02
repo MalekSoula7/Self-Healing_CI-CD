@@ -280,7 +280,7 @@ export function buildHealMessages(input: HealMessagesInput): {
             name: tool,
             arguments: Object.fromEntries(
               Object.entries(args).map(([key, value]) => [
-                FROM_PROTOCOL[key] ?? key,
+                (Object.hasOwn(FROM_PROTOCOL, key) ? FROM_PROTOCOL[key] : undefined) ?? key,
                 typeof value === "string" ? neutralizeUntrusted(value) : value,
               ]),
             ),

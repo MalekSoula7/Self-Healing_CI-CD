@@ -318,6 +318,8 @@ function endOrCalls(calls: { name: string; args: Record<string, unknown> }[]): T
 
 /** Line numbers and depths the protocol takes as integers. */
 const INTEGER_ARGUMENTS = new Set(["start", "end", "depth"]);
+/** Arguments a tool may go without: only these are dropped when sent empty. */
+const OPTIONAL_ARGUMENTS = new Set(["start", "end", "depth", "glob", "target"]);
 
 /**
  * The model's arguments in the protocol's names, with two harmless quirks undone (seen with
@@ -325,10 +327,13 @@ const INTEGER_ARGUMENTS = new Set(["start", "end", "depth"]);
  * number. Everything else is validated as it is.
  */
 function protocolArguments(args: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
+  // No prototype: an argument named "__proto__" is just a key the protocol refuses.
+  const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   for (const [key, value] of Object.entries(args)) {
-    if (value === null || value === "") continue;
-    out[TO_PROTOCOL[key] ?? key] =
+    // An empty required argument stays: apply_edit's new_str "" deletes text (review L7).
+    if (OPTIONAL_ARGUMENTS.has(key) && (value === null || value === "")) continue;
+    const name = Object.hasOwn(TO_PROTOCOL, key) ? TO_PROTOCOL[key] : undefined;
+    out[name ?? key] =
       INTEGER_ARGUMENTS.has(key) && typeof value === "string" && /^\d{1,9}$/.test(value)
         ? Number(value)
         : value;
@@ -350,7 +355,7 @@ function protocolProblem(call: Record<string, unknown>): string | null {
     issue?.code === "unrecognized_keys" ? issue.keys : issue === undefined ? [] : [issue.path[0]];
   const named = keys
     .filter((key): key is string => typeof key === "string")
-    .map((key) => FROM_PROTOCOL[key] ?? key)
+    .map((key) => (Object.hasOwn(FROM_PROTOCOL, key) ? FROM_PROTOCOL[key] : undefined) ?? key)
     .map((key) => key.replace(/[^A-Za-z0-9_]/g, "").slice(0, 40))
     .join(", ");
   const what =
