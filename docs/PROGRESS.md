@@ -1367,3 +1367,19 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
 - **P5.8 ticked:** H1 is decided and built, and every finding is fixed or recorded in SPEC §15. `HEAL_DISPATCH` stays sandbox-only until P5.7 runs.
 - **Not verified:** the approval page in a browser (e2e can't sign in); it runs in P5.7.
 - **Gate:** typecheck, lint, format, 2,688 tests.
+
+## 2026-12-02 · P5.7 on real GitHub: first runs, and two healer fixes
+
+- **Setup:** sandbox org `pipeheal-sandbox-malek`, private `pipeheal-demo-node`, the gateway behind a cloudflared quick tunnel, webhooks through the smee relay, `HEAL_DISPATCH` on for the sandbox only. The healer workflow loads heal-action from this (public) repository at a pinned SHA.
+- **Confirmed on real GitHub:** detection, then triage (`typecheck`, correct), then dispatch.
+  - The dispatch returned the run ID (`return_run_details`).
+  - The healer ran in the `pipeheal` environment on a private repository on this plan, with actor exactly `<slug>[bot]`.
+  - The session opened (D20 holds), and the step loop ran through the tunnel.
+  - Three of the open questions in SPEC §15 are answered.
+- **Run 1, `node/type-error`:** the model renamed the function back, but then aimed its next edit at text it had already changed, and gave up. It wrongly claimed the rules forbid editing imports.
+- **Run 2:** qwen3 spent all 4,096 answer tokens thinking (about 140 s), and the nudge got no call either. Stopped: "the model didn't call a tool".
+- **Fixed:**
+  - An answer cut off at the cap without a call is retried with thinking off and a nudge that says why. The cut-off is logged.
+  - A failed `apply_edit` now shows the file's current lines where the edit was aimed (numbered, at most 60, anchored on the first line of `old_str` still in the file), so the model can correct its call.
+  - A security review found nothing above low. Fixed: a linear anchor search, the anchor line always shown, and the replayed answer capped at 1,000 characters so the retry fits the context.
+- **Gate:** typecheck, lint, format, 2,694 tests. P5.7 is not ticked yet: no approval, PR or green CI on real GitHub so far.

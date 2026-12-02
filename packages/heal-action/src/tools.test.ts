@@ -35,6 +35,22 @@ beforeAll(async () => {
     ["export const total = (xs) =>", "  xs.length;", ""].join(NL),
   );
   await writeFile(join(root, "src", "dup.ts"), ["a", "a", ""].join(NL));
+  // After the model's own rename: an edit written against the old text no longer applies.
+  await writeFile(
+    join(root, "src", "money.ts"),
+    [
+      "export interface Item {",
+      "  cents: number;",
+      "}",
+      "",
+      "export function lineTotal(item: Item): number {",
+      "  return item.cents * 2;",
+      "}",
+      "",
+      "export const sum = (xs: Item[]) => xs.reduce((n, x) => n + lineItemTotal(x), 0);",
+      "",
+    ].join(NL),
+  );
   await writeFile(join(root, "README.md"), "# shop" + NL);
   await writeFile(join(root, "bin.dat"), Buffer.from([1, 0, 2]));
   await writeFile(
@@ -152,6 +168,53 @@ describe("editing", () => {
 
     expect(result.output).toContain("diff --git a/src/new/util.ts b/src/new/util.ts");
     expect(result.output).toContain("src/cart.ts");
+  });
+
+  it("shows where a missing old_str was aimed, as the file reads now (P5.7)", async () => {
+    const stale = [
+      "export function lineItemTotal(item: Item): number {",
+      "  return item.cents * 2;",
+      "}",
+    ].join(NL);
+    const result = await run({
+      tool: "apply_edit",
+      path: "src/money.ts",
+      oldStr: stale,
+      newStr: "x",
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain("src/money.ts: old_str doesn't appear in the file");
+    expect(result.output).toContain("lines 3-9 of src/money.ts now read");
+    expect(result.output).toContain(`5| export function lineTotal(item: Item): number {`);
+    expect(result.output).toContain("9| export const sum");
+  });
+
+  it("always shows the line it found, however far down a long old_str it is", async () => {
+    const stale = [
+      ...Array.from({ length: 80 }, (_, index) => `// a line that was removed ${String(index)}`),
+      "  return item.cents * 2;",
+    ].join(NL);
+    const result = await run({
+      tool: "apply_edit",
+      path: "src/money.ts",
+      oldStr: stale,
+      newStr: "x",
+    });
+
+    expect(result.output).toContain("6|   return item.cents * 2;");
+  });
+
+  it("says to read the file again when nothing of old_str is left in it", async () => {
+    const result = await run({
+      tool: "apply_edit",
+      path: "src/money.ts",
+      oldStr: "const gone = computeSomethingElse();",
+      newStr: "x",
+    });
+
+    expect(result.output).toContain("doesn't appear in the file");
+    expect(result.output).toContain("read_file");
   });
 
   it.each([

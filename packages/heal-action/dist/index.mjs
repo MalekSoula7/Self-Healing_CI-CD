@@ -20522,11 +20522,38 @@ async function searchCode(workspace, pattern, glob) {
     `[${String(lines.length - MAX_SEARCH_LINES)} more matches]`
   ].join("\n") : lines.join("\n");
 }
+var MIN_ANCHOR_CHARS = 8;
+var CONTEXT_LINES = 2;
+var MAX_SHOWN_LINES = 60;
+function missingOldStr(path, text2, oldStr) {
+  const missing = `${path}: old_str doesn't appear in the file.`;
+  const lines = text2.split("\n");
+  const wanted = oldStr.split("\n");
+  const firstAt = /* @__PURE__ */ new Map();
+  for (const [index, line] of lines.entries()) {
+    const key = line.trim();
+    if (key.length >= MIN_ANCHOR_CHARS && !firstAt.has(key)) firstAt.set(key, index);
+  }
+  for (const [offset, line] of wanted.entries()) {
+    const at = firstAt.get(line.trim());
+    if (at === void 0) continue;
+    const size = Math.min(wanted.length + 2 * CONTEXT_LINES, MAX_SHOWN_LINES);
+    const start = Math.max(0, Math.max(at - offset, at + CONTEXT_LINES + 1 - size) - CONTEXT_LINES);
+    const end = Math.min(lines.length, start + size);
+    const shown = lines.slice(start, end).map((current, index) => `${String(start + index + 1)}| ${current}`);
+    return [
+      missing,
+      `Its text may have changed since you read it: lines ${String(start + 1)}-${String(end)} of ${path} now read:`,
+      ...shown
+    ].join("\n");
+  }
+  return `${missing} None of its lines are in the file now: read it again with read_file.`;
+}
 async function applyEdit(options, path, oldStr, newStr) {
   const target = await resolvePath(options.workspace, path, { write: true });
   const text2 = await readBoundedText(target, path, LIMITS.fileBytes);
   const first = text2.indexOf(oldStr);
-  if (first === -1) throw new ToolError(`${path}: old_str doesn't appear in the file`);
+  if (first === -1) throw new ToolError(missingOldStr(path, text2, oldStr));
   if (text2.includes(oldStr, first + 1)) {
     throw new ToolError(`${path}: old_str appears more than once; include more context`);
   }

@@ -107,6 +107,46 @@ async function searchCode(workspace: Workspace, pattern: string, glob?: string):
     : lines.join("\n");
 }
 
+/** Lines of an old_str shorter than this (a "}", a blank) say nothing about where it was aimed. */
+const MIN_ANCHOR_CHARS = 8;
+/** Lines of context around where it was aimed, and the most shown. */
+const CONTEXT_LINES = 2;
+const MAX_SHOWN_LINES = 60;
+
+/**
+ * Why `oldStr` isn't in `text`, with the file's current lines where it was aimed: the first of its
+ * lines that is still there anchors them. The model often aims an edit at text it changed itself
+ * a step before (P5.7: a rename), and can correct the call from this instead of guessing.
+ */
+function missingOldStr(path: string, text: string, oldStr: string): string {
+  const missing = `${path}: old_str doesn't appear in the file.`;
+  const lines = text.split("\n");
+  const wanted = oldStr.split("\n");
+  // Each line's first position, built once: linear in the file and old_str (re-check L1).
+  const firstAt = new Map<string, number>();
+  for (const [index, line] of lines.entries()) {
+    const key = line.trim();
+    if (key.length >= MIN_ANCHOR_CHARS && !firstAt.has(key)) firstAt.set(key, index);
+  }
+  for (const [offset, line] of wanted.entries()) {
+    const at = firstAt.get(line.trim());
+    if (at === undefined) continue;
+    const size = Math.min(wanted.length + 2 * CONTEXT_LINES, MAX_SHOWN_LINES);
+    // Where old_str would start, but never so far up that the anchor line isn't shown.
+    const start = Math.max(0, Math.max(at - offset, at + CONTEXT_LINES + 1 - size) - CONTEXT_LINES);
+    const end = Math.min(lines.length, start + size);
+    const shown = lines
+      .slice(start, end)
+      .map((current, index) => `${String(start + index + 1)}| ${current}`);
+    return [
+      missing,
+      `Its text may have changed since you read it: lines ${String(start + 1)}-${String(end)} of ${path} now read:`,
+      ...shown,
+    ].join("\n");
+  }
+  return `${missing} None of its lines are in the file now: read it again with read_file.`;
+}
+
 async function applyEdit(
   options: ExecutorOptions,
   path: string,
@@ -116,7 +156,7 @@ async function applyEdit(
   const target = await resolvePath(options.workspace, path, { write: true });
   const text = await readBoundedText(target, path, LIMITS.fileBytes);
   const first = text.indexOf(oldStr);
-  if (first === -1) throw new ToolError(`${path}: old_str doesn't appear in the file`);
+  if (first === -1) throw new ToolError(missingOldStr(path, text, oldStr));
   if (text.includes(oldStr, first + 1)) {
     throw new ToolError(`${path}: old_str appears more than once; include more context`);
   }
