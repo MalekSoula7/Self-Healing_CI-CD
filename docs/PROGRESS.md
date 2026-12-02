@@ -1383,3 +1383,26 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
   - A failed `apply_edit` now shows the file's current lines where the edit was aimed (numbered, at most 60, anchored on the first line of `old_str` still in the file), so the model can correct its call.
   - A security review found nothing above low. Fixed: a linear anchor search, the anchor line always shown, and the replayed answer capped at 1,000 characters so the retry fits the context.
 - **Gate:** typecheck, lint, format, 2,694 tests. P5.7 is not ticked yet: no approval, PR or green CI on real GitHub so far.
+
+## 2026-12-02 · P5.7 done: the acceptance run on real GitHub
+
+- **Run 3, `node/type-error`** (heal-action `9af86e2`):
+  - detected, triaged `typecheck`, dispatched, session opened;
+  - the model fixed it in 3 turns (it renamed the function back in `src/cart.ts`) and submitted;
+  - every server check passed, and it waited `AWAITING_APPROVAL`.
+- **Approval (D23), first time on real GitHub:** Malek read the server-built diff on the failure page and approved it. The audit has `attempt.approved` by his user. The publish claim followed a second later; nothing was pushed before.
+- **PR #1** from `pipeheal/42d27f4894-1` into the broken branch: labelled `pipeheal`, one commit by the App's bot, `src/cart.ts` only, review requested.
+  - It opened as a draft, because the tests couldn't be compared (the baseline of a typecheck failure has no JUnit report; recorded in SPEC §15).
+- **Then:** CI went green, and the attempt and failure became `VERIFIED`. Malek merged it, and the outcome `MERGED` was recorded 3 s later.
+- **Invariants checked on GitHub:**
+  - the App wrote only `pipeheal/42d27f4894-1`;
+  - nothing under `.github/` changed;
+  - no force-push in the PR timeline;
+  - PipeHeal never merged.
+- **Open questions answered (SPEC §15):**
+  - A private repository of a free-plan org runs the healer in the `pipeheal` environment, and its OIDC token carries the claim.
+  - `return_run_details` returned the run ID.
+  - The actor is exactly `<slug>[bot]`.
+  - That repository accepted a draft PR (no 422).
+- **P5.7 ticked.** Phase 5 is complete; CHECKPOINT 5 next.
+- **Not run:** the second pass (trap-test, missing-secret, a decline). Still to verify by hand: the org audit log filtered on the App's bot.

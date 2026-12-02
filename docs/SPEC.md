@@ -374,7 +374,7 @@ Rules:
 - **Environment (D20).** The healer job names `environment: pipeheal`. Its OIDC tokens then carry `sub = repo:<owner>/<repo>:environment:pipeheal` instead of the default branch's, so a cloud trust policy that matches the default branch's `sub` exactly no longer matches them. The environment takes no secrets. GitHub creates it when the first run names it.
 - **What D20 doesn't stop.** A trust policy with a wildcard (`repo:<owner>/<repo>:*`), or one matching `repository`, `repository_id`, `ref` (still the default branch), `workflow_ref` or `actor`, can still accept a token minted by code under test. Customers must be told that no trust policy may accept the healer's claims. Onboarding doesn't say so yet (P6.2), so it has to be said by hand before `HEAL_DISPATCH` covers anything but a sandbox.
 - **Not covered by D20:** code under test can still write the default branch's Actions cache with the job's runtime token. Setup steps without caching only keep our own steps from saving to it.
-- **To verify in P5.7:** private repositories on free plans can't configure environments, and GitHub's docs don't say whether a job naming one still runs there with the claim.
+- **Verified in P5.7 (2026-12-02):** on a private repository of a free-plan organization, a job naming `environment: pipeheal` runs, GitHub creates the environment, and the job's OIDC token carries the claim: the gateway accepted the session.
 
 **The runner is not a sandbox.** There is no shell tool, but `run_check` executes code the model wrote, and code under test runs as the same user in the same job. So:
 - heal-action exchanges the OIDC token for a session **before** running any customer code (install scripts included), and the gateway rejects a second exchange for the same attempt and fails the attempt.
@@ -849,6 +849,7 @@ Raised in the 2026-09-27 alignment, to decide in the phase named:
     - A retry is shown as the whole change since the healed commit. A small addition can hide in a large fix that was already approved. Also show the retry's own increment (re-check L1).
     - The secret heuristic refuses some ordinary fixes (`password: z.string()`, `apiKey: config.apiKey`), and the refusal counts against the caps. Measure it on the eval set (Phase 8). If it is common, show such fixes with a warning instead (re-check L3).
     - Lookalike letters (a Cyrillic `а` for a Latin `a`) aren't flagged in the review. Add a confusables check on added identifiers and on import and package names (re-check).
+    - A fix for a non-test failure always opens as a draft. The baseline runs only the failing check (typecheck, lint...), so there is no JUnit report to compare with, and "behavioral checks unavailable" makes it a draft (seen in P5.7). Consider running the configured test command in the baseline too.
     - Nobody is notified that a fix is waiting (Phase 7).
     - Skipping approval for repositories whose `pipeheal/**` runs provably get no secrets (option B) would need its own decision. Original finding: a fix is pushed to `pipeheal/*` and a pull request opened before any person reads it, so the customer's CI runs model-written code with whatever secrets those runs get. An instruction injected through a CI log could use that. Options: require, and verify, that runs on `pipeheal/**` get no secrets, deploy rights or write token; or require approval in the dashboard before anything is pushed. A built-in check for network, environment and process access would only be best effort. Decide before `HEAL_DISPATCH` is on outside the sandbox.
   - **Checkouts that rewrite line endings** (Windows runners with `autocrlf`, `eol=crlf`, LFS or `ident` filters) never match the replay, so their fixes are refused. Onboarding (P6.2) should require an LF checkout in the healer job.
@@ -876,7 +877,7 @@ Raised in the 2026-09-27 alignment, to decide in the phase named:
   - **The §2.2 reconciler (P5.3)** needs rows for VALIDATED (re-queue `publish`) and PUBLISHING (look up the branch and the PR on GitHub: record one that exists, otherwise `failPublish`). It also needs a `claimedAt`. A PR opened whose recording failed twice stays PUBLISHING until then (M3).
   - **P5.3 verifies the recorded commit only:** the PR's head SHA must equal `commitSha`, because someone may push to the branch (L1).
   - **Reviewer requests (L2).** They go to the commit author GitHub matches by email, which a pusher can choose. Check collaborator permission first, or prefer the PR author for `pull_request` runs.
-  - **Repositories without drafts** (private repositories on free plans) refuse `draft: true` with 422. Detect it and say so, rather than ending with a generic reason.
+  - **Repositories without drafts:** GitHub documents that private repositories on free plans refuse `draft: true` with 422. In P5.7 (2026-12-02) a private repository of a free-plan organization accepted a draft PR. Still detect a 422 and say so, rather than ending with a generic reason.
   - **A newer failure on the same branch** should supersede a pending heal (§9.1). Today the busy repository makes it wait, then dispatch after the PR (P5.5).
 - **From P5.1 and its security review:**
   - **P5.2 must commit exactly what was validated (L1).** Done in P5.2: the digest is stored and checked before the claim. Still open: `commitFiles` should refuse NUL content too (H1, defense in depth).
@@ -942,7 +943,7 @@ Raised in the 2026-09-27 alignment, to decide in the phase named:
   - Repeated conflicts from one session could end its attempt (P4.3 review M6); for now the per-session rate limit bounds them.
   - Long-polls poll the database every 500 ms. Move to Redis pub/sub if many runners wait at once.
 - **From P4.2 and its security review:**
-  - Confirm in the first real dispatch (CHECKPOINT 2b/4 acceptance run) that an App-dispatched run's `actor` is exactly `<slug>[bot]`. Then also compare `actor_id` with the bot's numeric user ID, since a login can be reused after a rename (review L2).
+  - Confirmed in P5.7 (2026-12-02): an App-dispatched run's `actor` is exactly `<slug>[bot]`, and `return_run_details` returned the run ID. Still to do: also compare `actor_id` with the bot's numeric user ID, since a login can be reused after a rename (review L2).
   - P4.8: create the attempt, dispatch with `return_run_details: true`, then call `attempts.recordDispatch` with the returned run ID. If GitHub ever returns no run, find the run (for example by a `run-name` that contains `job_id`) before any runner can exchange, or fail the attempt.
   - P4.5: heal-action exchanges first, before any customer code (§5.3). It retries for a short while on a `401` (the run ID may not be recorded yet), then fails loudly, so a contested session is visible in the job log.
 - **P4.2 onward (from the P4.1b security review):**

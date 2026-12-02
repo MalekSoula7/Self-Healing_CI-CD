@@ -114,7 +114,7 @@ Acceptance: local mode fixes at least 4 of the 6 fixable demo scenarios; both tr
 - [x] **P5.4** Outcome tracking from `pull_request` closed events.
 - [x] **P5.5** Concurrency and loop protection (SPEC §9.1), with tests for each case.
 - [x] **P5.6** Failure detail timeline UI: attempts, iterations, tool calls, diff viewer, policy results, PR link, cost.
-- [ ] **P5.7** `docs/E2E.md`: a manual end-to-end checklist on the sandbox org, then run it.
+- [x] **P5.7** `docs/E2E.md`: a manual end-to-end checklist on the sandbox org, then run it.
 - [x] **P5.8** Run the `security-reviewer` subagent on everything built so far; fix findings.
 
 Acceptance: on real GitHub, `break.ts` → PR opened → PR CI green → human merges. No branch other than `pipeheal/*` is ever written. Nothing under `.github/` is ever changed.
