@@ -16,6 +16,7 @@ describe("failingCheckFor", () => {
     ["node/logic-bug", "test"],
     ["node/missing-import", "typecheck"],
     ["python/missing-import", "test"],
+    ["node/missing-dependency", "typecheck"],
   ])("%s fails %s", (id, check) => {
     const scenario = findScenario(id);
     expect(scenario && failingCheckFor(scenario)).toBe(check);

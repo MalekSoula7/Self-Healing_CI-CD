@@ -35,8 +35,10 @@ export function failingCheckFor(scenario: Scenario): LocalCheck {
       return "typecheck";
     case "lint":
       return "lint";
-    // TypeScript reports a missing import when type-checking; Python when importing in tests.
+    // TypeScript reports a missing import or module when type-checking; Python when importing in
+    // tests.
     case "compile":
+    case "dependency":
       return scenario.demo === "node" ? "typecheck" : "test";
     default:
       return "test";
