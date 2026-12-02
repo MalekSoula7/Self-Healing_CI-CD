@@ -182,6 +182,47 @@ describe("healTurnRunner", () => {
     expect(requests[1]?.messages.at(-1)?.content).toMatch(/calling exactly one of the tools/);
   });
 
+  it("asks again without thinking when the answer ran out of room before a call (P5.7)", async () => {
+    const cutOff = { ...answer({ content: "" }, 4_096), done_reason: "length" };
+    const { requests, next } = setup([
+      cutOff,
+      answer({ tool_calls: [call("read_file", { path: "src/cart.ts" })] }, 40),
+    ]);
+
+    const result = await next([START]);
+
+    expect(result).toMatchObject({
+      toolCalls: [{ tool: "read_file", path: "src/cart.ts" }],
+      model: { outputTokens: 4_136 },
+    });
+    expect(requests[0]?.think).toBe(true);
+    expect(requests[1]?.think).toBe(false);
+    expect(requests[1]?.messages.at(-1)?.content).toMatch(/ran out of room/);
+    expect(requests[1]?.messages.at(-1)?.content).toMatch(/calling exactly one of the tools/);
+  });
+
+  it("replays at most 1,000 characters of an answer without a call", async () => {
+    const { requests, next } = setup([
+      { ...answer({ content: "x".repeat(20_000) }, 4_096), done_reason: "length" },
+      answer({ tool_calls: [call("list_files", { path: "." })] }),
+    ]);
+
+    await next([START]);
+
+    expect(requests[1]?.messages.at(-2)).toEqual({ role: "assistant", content: "x".repeat(1_000) });
+  });
+
+  it("keeps thinking on for a nudge when the answer wasn't cut off", async () => {
+    const { requests, next } = setup([
+      answer({ content: "Let me think." }),
+      answer({ tool_calls: [call("list_files", { path: "." })] }),
+    ]);
+
+    await next([START]);
+
+    expect(requests[1]?.think).toBe(true);
+  });
+
   it("tells the model why its call was refused, then takes the corrected one", async () => {
     const { requests, next } = setup([
       answer({ tool_calls: [call("read_file", { path: "src/cart.ts", lines: "1-5" })] }),

@@ -32,6 +32,10 @@ export const HEAL_ANSWER_TOKENS = 4_096;
 const EDIT_TOOLS = new Set(["apply_edit", "write_file"]);
 const NUDGE =
   "Answer by calling exactly one of the tools: a next step, submit_fix when the fix is verified, or give_up with a diagnosis.";
+/** How much of an answer without a usable call is replayed to the model with its nudge. */
+const REPLAYED_ANSWER_CHARS = 1_000;
+/** After an answer cut off at HEAL_ANSWER_TOKENS while thinking: the retry runs without it. */
+const CUT_OFF_NUDGE = `You ran out of room before answering. Don't deliberate further. ${NUDGE}`;
 
 /** Edits refused before they ran: the model's own paths, one line each, as untrusted text. */
 function refusalNudge(refused: readonly RefusedEdit[]): string {
@@ -156,7 +160,10 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
       const conversation: OllamaMessage[] = messages;
       const responses: OllamaChatResponse[] = [];
       const started = Date.now();
-      // One nudge when the model answers without a usable call, then the loop stops.
+      // One nudge when the model answers without a usable call, then the loop stops. An answer
+      // cut off at the cap was spent thinking (P5.7: qwen3 thought for all 4,096 tokens): the
+      // nudge then asks without thinking, which answers with a call directly.
+      let think = true;
       for (let attempt = 1; attempt <= 2; attempt++) {
         let response: OllamaChatResponse;
         try {
@@ -164,7 +171,7 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
             model: deps.model,
             messages: conversation,
             tools: HEAL_TOOLS,
-            think: true,
+            think,
             options: {
               num_ctx: HEAL_CONTEXT_TOKENS,
               num_predict: HEAL_ANSWER_TOKENS,
@@ -191,6 +198,8 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
             stepSeq,
             attempt,
             kind: read.kind,
+            doneReason: response.done_reason ?? null,
+            thinking: think,
             inputTokens: response.prompt_eval_count ?? 0,
             outputTokens: response.eval_count ?? 0,
           },
@@ -241,8 +250,12 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
               : "the model didn't call a tool";
           return { done: "stopped", reason, model, policyChecks };
         }
+        const cutOff = response.done_reason === "length" && read.kind === "none";
+        if (cutOff) think = false;
         conversation.push(
-          { role: "assistant", content: response.message.content },
+          // Cut: the budget kept room for one answer, not for replaying a long one too, and
+          // Ollama would drop the start of an over-long prompt silently (re-check L2).
+          { role: "assistant", content: response.message.content.slice(0, REPLAYED_ANSWER_CHARS) },
           {
             role: "user",
             content:
@@ -250,7 +263,9 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
                 ? refusalNudge(refused)
                 : read.kind === "invalid"
                   ? `PipeHeal refused that call (${read.reason}). ${NUDGE}`
-                  : NUDGE,
+                  : cutOff
+                    ? CUT_OFF_NUDGE
+                    : NUDGE,
           },
         );
       }
