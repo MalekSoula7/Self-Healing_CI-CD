@@ -1,7 +1,10 @@
 // One healing attempt on the failure page (SPEC §11, P5.6): what the model did step by step, the
-// change, what the server's checks said, the pull request and what became of it. Everything the
-// model, the repository or CI wrote is rendered as text.
+// change, what the server's checks said, the approval before anything is pushed (D23), the pull
+// request and what became of it. Everything the model, the repository or CI wrote is rendered as
+// text.
 import { fixSummarySchema, submissionValidationSchema, type OrgScope } from "@pipeheal/db";
+import { approveFix, declineFix } from "@/app/[org]/failures/[id]/actions";
+import { Button } from "@/components/ui/button";
 import { label, shortSha } from "@/lib/failures";
 import {
   attemptDiff,
@@ -16,7 +19,20 @@ export type Attempt = Awaited<ReturnType<OrgScope["failures"]["timeline"]>>[numb
 const BLOCK = "max-h-96 overflow-auto rounded-md bg-muted p-3 text-xs whitespace-pre-wrap";
 const MUTED = "text-sm text-muted-foreground";
 
-export function AttemptTimeline({ attempt }: { attempt: Attempt }) {
+/** Where the attempt is shown, and whether the viewer may approve its fix (ADMIN or above). */
+export interface ApprovalContext {
+  org: string;
+  failureId: string;
+  canApprove: boolean;
+}
+
+export function AttemptTimeline({
+  attempt,
+  approval,
+}: {
+  attempt: Attempt;
+  approval: ApprovalContext;
+}) {
   const steps = timelineSteps(attempt.events);
   const diff = attemptDiff(attempt.events);
   const tokens = tokenTotals(attempt.events);
@@ -40,7 +56,25 @@ export function AttemptTimeline({ attempt }: { attempt: Attempt }) {
         {attempt.endReason === null ? null : (
           <p className="text-sm whitespace-pre-wrap">{attempt.endReason}</p>
         )}
+        {attempt.approvedAt === null ? null : (
+          <p className={MUTED}>Approved for push on {attempt.approvedAt.toISOString()}</p>
+        )}
       </header>
+
+      {attempt.status === "AWAITING_APPROVAL" ? (
+        <Approval
+          attempt={attempt}
+          digest={checked.success ? checked.data.digest : null}
+          context={approval}
+        />
+      ) : attempt.reviewDiff === null ? null : (
+        <details>
+          <summary className="cursor-pointer text-sm font-medium">
+            The change, as PipeHeal checked it
+          </summary>
+          <pre className={BLOCK}>{attempt.reviewDiff}</pre>
+        </details>
+      )}
 
       {attempt.prNumber === null ? null : (
         <p className="text-sm">
@@ -76,10 +110,11 @@ export function AttemptTimeline({ attempt }: { attempt: Attempt }) {
 
       {checked.success ? <Checks validation={checked.data} /> : null}
 
-      {diff === null ? null : (
+      {/* The runner's own report: untrusted, and never what an approval is about (D23). */}
+      {diff === null || attempt.status === "AWAITING_APPROVAL" ? null : (
         <details>
           <summary className="cursor-pointer text-sm font-medium">
-            Changes, as the healer reported them
+            The last edit, as the runner reported it (not what is pushed)
           </summary>
           <pre className={BLOCK}>{diff}</pre>
         </details>
@@ -114,6 +149,64 @@ export function AttemptTimeline({ attempt }: { attempt: Attempt }) {
         </details>
       )}
     </article>
+  );
+}
+
+/**
+ * A validated fix waiting for a person (D23): the change as the server rebuilt it from GitHub's
+ * originals, and, for an admin, the decision. The digest binds the approval to this change.
+ */
+function Approval({
+  attempt,
+  digest,
+  context,
+}: {
+  attempt: Attempt;
+  digest: string | null;
+  context: ApprovalContext;
+}) {
+  const decidable = context.canApprove && digest !== null && attempt.reviewDiff !== null;
+  const fields = (
+    <>
+      <input type="hidden" name="org" value={context.org} />
+      <input type="hidden" name="failureId" value={context.failureId} />
+      <input type="hidden" name="attemptId" value={attempt.id} />
+    </>
+  );
+  return (
+    <section className="flex flex-col gap-2 rounded-md border border-amber-500/50 p-3 text-sm">
+      <h4 className="font-medium">Waiting for approval: nothing has been pushed</h4>
+      <p>
+        Approving commits exactly this change to a <code>pipeheal/*</code> branch and opens a pull
+        request. Your CI then runs this code, with whatever secrets those runs get. Approve only a
+        change you would push yourself.
+        {attempt.retryOfId === null
+          ? ""
+          : " This is the whole change since the healed commit, the fix already on the pull request included."}
+      </p>
+      {attempt.reviewDiff === null ? (
+        <p className={MUTED}>The change can&apos;t be shown.</p>
+      ) : (
+        <pre className={BLOCK}>{attempt.reviewDiff}</pre>
+      )}
+      {decidable ? (
+        <div className="flex flex-wrap gap-2">
+          <form action={approveFix}>
+            {fields}
+            <input type="hidden" name="digest" value={digest} />
+            <Button type="submit">Approve and push</Button>
+          </form>
+          <form action={declineFix}>
+            {fields}
+            <Button type="submit" variant="outline">
+              Decline
+            </Button>
+          </form>
+        </div>
+      ) : (
+        <p className={MUTED}>An admin of this organization can approve or decline it.</p>
+      )}
+    </section>
   );
 }
 

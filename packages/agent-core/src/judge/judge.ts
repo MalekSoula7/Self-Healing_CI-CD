@@ -99,7 +99,8 @@ function side(change: Change, which: "old" | "new"): string {
   return which === "old" ? `a/${change.oldPath ?? change.path}` : `b/${change.path}`;
 }
 
-function renderChange(change: Change): string {
+/** One server-built change as unified diff text: what the judge reads and a person approves (D23). */
+export function renderChange(change: Change): string {
   let out = "";
   if (change.oldPath !== null) out += `rename from ${change.oldPath}\nrename to ${change.path}\n`;
   if (change.modeChanged) out += `File mode changed: ${change.path}\n`;

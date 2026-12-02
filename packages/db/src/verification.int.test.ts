@@ -44,7 +44,10 @@ async function opened() {
   });
   const commitSha = sha();
   const branch = `pipeheal/${failure.id.slice(-10)}-1`;
-  await db.healAttempt.update({ where: { id: attempt.id }, data: { status: "VALIDATED" } });
+  await db.healAttempt.update({
+    where: { id: attempt.id },
+    data: { status: "VALIDATED", approvedAt: new Date(), approvedById: "approver" },
+  });
   await system.attempts.claimPublish(attempt.id, branch);
   await system.attempts.recordCommit(attempt.id, commitSha);
   await system.attempts.recordPullRequest(attempt.id, {

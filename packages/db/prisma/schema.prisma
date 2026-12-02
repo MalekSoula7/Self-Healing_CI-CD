@@ -525,7 +525,10 @@ enum AttemptStatus {
   AWAITING_SUBMISSION
   /// The runner uploaded its submission; the server is checking it (SPEC §2 step 10, P5.1).
   VALIDATING
-  /// The submission passed every check: ready for its pull request (P5.2).
+  /// The submission passed every check; nothing is pushed until a person approves it in the
+  /// dashboard (SPEC §9.2, D23).
+  AWAITING_APPROVAL
+  /// Approved: ready for its pull request (P5.2).
   VALIDATED
   /// The PR job claimed it: committing and opening the pull request. Never repeated (P5.2).
   PUBLISHING
@@ -573,6 +576,12 @@ model HealAttempt {
   /// What checking the submission found (P5.1): the policy's violations, the behavioral and
   /// judge results, draft reasons; `submissionValidationSchema`.
   validation       Json?
+  /// The change as the server rebuilt it from GitHub's originals, redacted unified diff text: what
+  /// a person approves (D23). Set when the submission passes.
+  reviewDiff       String?
+  /// Who approved the push, and when (D23). The audit log has the same.
+  approvedById     String?
+  approvedAt       DateTime?
   /// The model's own account of its fix (`submit_fix`: root cause, changes, verification,
   /// confidence), bounded; untrusted text for the PR body (P5.2). `fixSummarySchema`.
   fix              Json?

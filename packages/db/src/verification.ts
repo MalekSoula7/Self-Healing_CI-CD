@@ -45,6 +45,7 @@ const ACTIVE: AttemptStatus[] = [
   "RUNNING",
   "AWAITING_SUBMISSION",
   "VALIDATING",
+  "AWAITING_APPROVAL",
   "VALIDATED",
   "PUBLISHING",
 ];

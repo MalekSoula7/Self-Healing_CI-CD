@@ -16,6 +16,7 @@ export const SUPERSEDABLE: AttemptStatus[] = [
   "RUNNING",
   "AWAITING_SUBMISSION",
   "VALIDATING",
+  "AWAITING_APPROVAL",
   "VALIDATED",
 ];
 

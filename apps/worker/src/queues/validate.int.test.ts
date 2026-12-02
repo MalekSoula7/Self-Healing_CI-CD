@@ -189,17 +189,10 @@ const noJudge: JudgeModel = {
   judge: () => Promise.reject(new Error("the judge was called")),
 };
 
-/** Publish jobs the validation queued. */
-const published: { orgId: string; attemptId: string }[] = [];
-
 const deps = (): SubmissionsDeps => ({
   db,
   githubApp: createGitHubApp({ appId: 1234, privateKey, retries: 0 }),
   judge: noJudge,
-  enqueuePublish: (target) => {
-    published.push(target);
-    return Promise.resolve();
-  },
   model: "qwen3:14b",
   logger,
 });
@@ -210,17 +203,28 @@ const job = (target: { orgId: string; attemptId: string }) => ({
 });
 
 describe("validate job (P5.1c)", () => {
-  it("checks the fix against the target commit's files and marks it VALIDATED", async () => {
+  it("checks the fix against the target commit's files, then waits for a person (D23)", async () => {
     const target = await submitted([{ path: "src/sum.ts", content: FIXED }]);
     const read = mockGitHub(target.fullName, { "src/sum.ts": BUGGY });
 
     await processValidationJob(job(target), deps());
 
     expect(read).toEqual([`src/sum.ts@${"c".repeat(40)}`]);
-    expect(published).toContainEqual({ orgId: target.orgId, attemptId: target.attemptId });
     const attempt = await db.healAttempt.findUniqueOrThrow({ where: { id: target.attemptId } });
+    // The change as the server rebuilt it, not as the runner reported it.
+    expect(attempt.reviewDiff).toBe(
+      [
+        "--- a/src/sum.ts",
+        "+++ b/src/sum.ts",
+        "@@ -1,2 +1,2 @@",
+        `-${BUGGY.trimEnd()}`,
+        `+${FIXED.trimEnd()}`,
+        " ",
+        "",
+      ].join("\n"),
+    );
     expect(attempt).toMatchObject({
-      status: "VALIDATED",
+      status: "AWAITING_APPROVAL",
       validation: {
         passed: true,
         reasons: [],
@@ -228,6 +232,21 @@ describe("validate job (P5.1c)", () => {
         behavior: { available: true, reason: null },
         changedFiles: 1,
       },
+    });
+  });
+
+  it("rejects a fix its reviewer couldn't be shown whole: one that adds a secret (D23)", async () => {
+    const secret = `${FIXED.trimEnd()} // AKIAABCDEFGHIJKLMNOP\n`;
+    const target = await submitted([{ path: "src/sum.ts", content: secret }]);
+    mockGitHub(target.fullName, { "src/sum.ts": BUGGY });
+
+    await processValidationJob(job(target), deps());
+
+    const attempt = await db.healAttempt.findUniqueOrThrow({ where: { id: target.attemptId } });
+    expect(attempt).toMatchObject({
+      status: "REJECTED",
+      reviewDiff: null,
+      endReason: "the fix adds text that looks like a secret, so it can't be shown for approval",
     });
   });
 
@@ -242,7 +261,6 @@ describe("validate job (P5.1c)", () => {
     const attempt = await db.healAttempt.findUniqueOrThrow({ where: { id: target.attemptId } });
     expect(attempt.status).toBe("REJECTED");
     expect(attempt.finishedAt).not.toBeNull();
-    expect(published.map((job) => job.attemptId)).not.toContain(target.attemptId);
     const violations = z
       .object({ violations: z.array(z.object({ ruleId: z.string() })) })
       .parse(attempt.validation).violations;
@@ -262,7 +280,7 @@ describe("validate job (P5.1c)", () => {
 
     await expect(
       db.healAttempt.findUniqueOrThrow({ where: { id: target.attemptId } }),
-    ).resolves.toMatchObject({ status: "VALIDATED" });
+    ).resolves.toMatchObject({ status: "AWAITING_APPROVAL" });
   });
 
   it("refuses a file holding more than the model's edits (P5.8 M1)", async () => {
@@ -280,7 +298,6 @@ describe("validate job (P5.1c)", () => {
       status: "REJECTED",
       endReason: "src/sum.ts isn't what the model's edits make it",
     });
-    expect(published.map((job) => job.attemptId)).not.toContain(target.attemptId);
   });
 
   it("does nothing for an attempt that isn't VALIDATING (no GitHub call)", async () => {
@@ -408,7 +425,7 @@ describe("validate job: a retry (P5.3d)", () => {
 
     expect(read.sort()).toEqual([`src/other.ts@${"c".repeat(40)}`, `src/sum.ts@${"c".repeat(40)}`]);
     expect(await stored(target.attemptId)).toMatchObject({
-      status: "VALIDATED",
+      status: "AWAITING_APPROVAL",
       validation: {
         passed: true,
         changedFiles: 2,
@@ -640,13 +657,54 @@ const publishJob = (target: { orgId: string; attemptId: string }) => ({
 });
 
 describe("publish job (P5.2c)", () => {
-  /** A fix validated end to end: VALIDATED, its digest stored. */
-  async function validatedFix() {
+  /** A fix validated end to end, its digest stored, waiting for a person (D23). */
+  async function checkedFix() {
     const target = await submitted([{ path: "src/sum.ts", content: FIXED }]);
     mockGitHub(target.fullName, { "src/sum.ts": BUGGY });
     await processValidationJob(job(target), deps());
     return target;
   }
+
+  /** The same, approved (the dashboard's part is packages/db's `approveAttempt`). */
+  async function validatedFix() {
+    const target = await checkedFix();
+    await db.healAttempt.update({
+      where: { id: target.attemptId, status: "AWAITING_APPROVAL" },
+      data: { status: "VALIDATED", approvedAt: new Date(), approvedById: "approver" },
+    });
+    return target;
+  }
+
+  it("pushes nothing before a person approved the fix (D23)", async () => {
+    const target = await checkedFix();
+    const { writes } = mockPublish(target.fullName);
+
+    await processValidationJob(publishJob(target), deps());
+
+    expect(writes).toEqual([]);
+    await expect(
+      db.healAttempt.findUniqueOrThrow({ where: { id: target.attemptId } }),
+    ).resolves.toMatchObject({
+      status: "AWAITING_APPROVAL",
+      branch: null,
+    });
+  });
+
+  it("pushes nothing for a VALIDATED fix without a recorded approval (P5.8 re-check M3)", async () => {
+    const target = await checkedFix();
+    await db.healAttempt.update({
+      where: { id: target.attemptId },
+      data: { status: "VALIDATED" },
+    });
+    const { writes } = mockPublish(target.fullName);
+
+    await processValidationJob(publishJob(target), deps());
+
+    expect(writes).toEqual([]);
+    await expect(
+      db.healAttempt.findUniqueOrThrow({ where: { id: target.attemptId } }),
+    ).resolves.toMatchObject({ status: "VALIDATED", branch: null });
+  });
 
   it("commits the checked files on a pipeheal/* branch and opens the PR", async () => {
     const target = await validatedFix();
@@ -860,7 +918,7 @@ function mockRetryPublish(
 }
 
 describe("publish job: a retry (P5.3d)", () => {
-  /** A retry validated end to end. */
+  /** A retry validated end to end and approved: a retry waits for a person too (D23). */
   async function validatedRetry() {
     const target = await retried(
       [{ path: "src/sum.ts", content: FIXED }],
@@ -868,6 +926,10 @@ describe("publish job: a retry (P5.3d)", () => {
     );
     mockGitHub(target.fullName, { "src/sum.ts": BUGGY });
     await processValidationJob(job(target), deps());
+    await db.healAttempt.update({
+      where: { id: target.attemptId, status: "AWAITING_APPROVAL" },
+      data: { status: "VALIDATED", approvedAt: new Date(), approvedById: "approver" },
+    });
     github.resetHandlers();
     mockGitHub(target.fullName, {});
     await confidence(target.attemptId, "high");

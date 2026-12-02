@@ -403,6 +403,12 @@ export const submissionValidationSchema = z.strictObject({
 });
 export type SubmissionValidation = z.infer<typeof submissionValidationSchema>;
 
+/** The longest change a person is asked to approve (D23): past it, the fix isn't pushed. */
+export const MAX_REVIEW_DIFF_CHARS = 400_000;
+export const reviewDiffSchema = z.string().min(1).max(MAX_REVIEW_DIFF_CHARS);
+/** The digest of the submission a person was shown (`SubmissionValidation.digest`). */
+export const submissionDigestSchema = z.string().regex(/^[0-9a-f]{64}$/);
+
 /**
  * The model's account of its fix, from `submit_fix` (P5.2): untrusted model text, bounded here and
  * escaped wherever it is shown (the PR body, the dashboard).

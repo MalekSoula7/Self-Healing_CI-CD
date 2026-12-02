@@ -99,7 +99,11 @@ export function reconciliation(db: Db) {
           }),
           db.healAttempt.findMany({
             where: {
-              status: { in: ["VALIDATING", "VALIDATED"] },
+              // A VALIDATED attempt is only ever published once a person approved it (D23).
+              OR: [
+                { status: "VALIDATING" },
+                { status: "VALIDATED", approvedAt: { not: null }, approvedById: { not: null } },
+              ],
               updatedAt: { lte: before(RECONCILE_AFTER_MS.submission) },
             },
             select: { ...ids, status: true },

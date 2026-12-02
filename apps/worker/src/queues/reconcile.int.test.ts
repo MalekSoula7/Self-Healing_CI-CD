@@ -291,12 +291,22 @@ describe("reconcile: lost jobs", () => {
     ["VALIDATED", "publish"],
   ] as const)("queues a lost %s attempt's job again", async (status, name) => {
     const f = await attempt();
-    await f.set({ status, updatedAt: ago(11) });
+    await f.set({ status, approvedAt: new Date(), approvedById: "approver", updatedAt: ago(11) });
 
     await reconcile(deps(f));
 
     await expect(queue.getJob(`${name}-${f.attemptId}`)).resolves.toBeDefined();
     await expect(f.state()).resolves.toMatchObject({ attempt: status });
+  });
+
+  it("never queues the publish of a fix nobody approved (D23)", async () => {
+    const f = await attempt();
+    await f.set({ status: "VALIDATED", updatedAt: ago(3 * 60) });
+
+    await reconcile(deps(f));
+
+    await expect(queue.getJob(`publish-${f.attemptId}`)).resolves.toBeUndefined();
+    await expect(f.state()).resolves.toMatchObject({ attempt: "VALIDATED" });
   });
 
   it("leaves a job that is still queued, however old", async () => {
@@ -327,7 +337,12 @@ describe("reconcile: lost jobs", () => {
           afterTests: { available: false, reason: "no report" },
         },
       });
-      await f.set({ status, updatedAt: ago(2 * 60 + 1) });
+      await f.set({
+        status,
+        approvedAt: new Date(),
+        approvedById: "approver",
+        updatedAt: ago(2 * 60 + 1),
+      });
       await finishedJob(status === "VALIDATING" ? "validate" : "publish", f.attemptId);
 
       await reconcile(deps(f));
@@ -340,7 +355,12 @@ describe("reconcile: lost jobs", () => {
 describe("reconcile: finished and lost jobs", () => {
   it("queues a lost job again however long it has waited", async () => {
     const f = await attempt();
-    await f.set({ status: "VALIDATED", updatedAt: ago(5 * 60) });
+    await f.set({
+      status: "VALIDATED",
+      approvedAt: new Date(),
+      approvedById: "approver",
+      updatedAt: ago(5 * 60),
+    });
 
     await reconcile(deps(f));
 
@@ -350,7 +370,12 @@ describe("reconcile: finished and lost jobs", () => {
 
   it("replaces a finished job within the timeout", async () => {
     const f = await attempt();
-    await f.set({ status: "VALIDATED", updatedAt: ago(11) });
+    await f.set({
+      status: "VALIDATED",
+      approvedAt: new Date(),
+      approvedById: "approver",
+      updatedAt: ago(11),
+    });
     await finishedJob("publish", f.attemptId);
 
     await reconcile(deps(f));

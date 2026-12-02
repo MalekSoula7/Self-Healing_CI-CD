@@ -34,6 +34,8 @@ import {
   healBranchSchema,
   pullRequestRecordSchema,
   submissionValidationSchema,
+  reviewDiffSchema,
+  submissionDigestSchema,
   repositoryCommandsSchema,
   auditPageSchema,
   classificationSchema,
@@ -577,12 +579,89 @@ function buildOrgScope(ctx: ScopeContext) {
             outcome: true,
             createdAt: true,
             finishedAt: true,
+            reviewDiff: true,
+            approvedAt: true,
             events: {
               orderBy: { seq: "asc" },
               take: 500,
               select: { stepSeq: true, type: true, payload: true },
             },
           },
+        });
+      },
+
+      /**
+       * A person approves pushing a validated fix (D23): exactly the submission they were shown,
+       * named by its digest. AWAITING_APPROVAL -> VALIDATED; the pull request job does the rest.
+       * ADMIN or above, and never the worker: an approval is a person's.
+       */
+      async approveAttempt(attemptId: string, digest: string) {
+        requireRole(ctx, "ADMIN");
+        if (actor.type !== "USER") throw new ForbiddenError("only a person can approve a fix");
+        const id = requireId(attemptId, "attempt");
+        const shown = submissionDigestSchema.parse(digest);
+        const { userId } = actor;
+        return db.$transaction(async (tx) => {
+          const attempt = await tx.healAttempt.findFirst({ where: { id, orgId } });
+          if (attempt === null) throw new NotFoundError("attempt not found");
+          if (attempt.status !== "AWAITING_APPROVAL") {
+            throw new ConflictError("the fix isn't waiting for approval");
+          }
+          const validation = submissionValidationSchema.safeParse(attempt.validation);
+          if (
+            !validation.success ||
+            !validation.data.passed ||
+            validation.data.digest !== shown ||
+            attempt.reviewDiff === null
+          ) {
+            throw new ConflictError("the fix isn't the one that was shown");
+          }
+          const { count } = await tx.healAttempt.updateMany({
+            where: { id, orgId, status: "AWAITING_APPROVAL" },
+            data: { status: "VALIDATED", approvedById: userId, approvedAt: new Date() },
+          });
+          if (count !== 1) throw new ConflictError("the attempt changed");
+          await writeAudit(tx, orgId, actor, {
+            action: "attempt.approved",
+            target: auditTarget("attempt", id),
+            metadata: { digest: shown },
+          });
+          return tx.healAttempt.findFirstOrThrow({ where: { id, orgId } });
+        });
+      },
+
+      /**
+       * A person declines a validated fix (D23): nothing is pushed, the attempt ends REJECTED and
+       * its failure is a person's again. ADMIN or above, and never the worker.
+       */
+      async declineAttempt(attemptId: string) {
+        requireRole(ctx, "ADMIN");
+        if (actor.type !== "USER") throw new ForbiddenError("only a person can decline a fix");
+        const id = requireId(attemptId, "attempt");
+        return db.$transaction(async (tx) => {
+          const attempt = await tx.healAttempt.findFirst({ where: { id, orgId } });
+          if (attempt === null) throw new NotFoundError("attempt not found");
+          if (attempt.status !== "AWAITING_APPROVAL") {
+            throw new ConflictError("the fix isn't waiting for approval");
+          }
+          const { count } = await tx.healAttempt.updateMany({
+            where: { id, orgId, status: "AWAITING_APPROVAL" },
+            data: {
+              status: "REJECTED",
+              endReason: "declined in the dashboard",
+              finishedAt: new Date(),
+            },
+          });
+          if (count !== 1) throw new ConflictError("the attempt changed");
+          await tx.pipelineFailure.update({
+            where: { id: attempt.failureId, orgId },
+            data: { status: await endedFailureStatus(tx, attempt, "NEEDS_HUMAN") },
+          });
+          await writeAudit(tx, orgId, actor, {
+            action: "attempt.declined",
+            target: auditTarget("attempt", id),
+          });
+          return tx.healAttempt.findFirstOrThrow({ where: { id, orgId } });
         });
       },
     },
@@ -809,13 +888,19 @@ function buildSystemScope(ctx: ScopeContext) {
       },
 
       /**
-       * Records what checking an attempt's submission found (P5.1c): VALIDATED, ready for its pull
-       * request, or REJECTED, which ends the attempt and fails its failure (the retry with
-       * feedback is P5.5). Only while VALIDATING; compare-and-set.
+       * Records what checking an attempt's submission found (P5.1c): AWAITING_APPROVAL with the
+       * change a person will review (D23), or REJECTED, which ends the attempt and fails its
+       * failure. Only while VALIDATING; compare-and-set.
        */
-      async recordValidation(attemptId: string, input: SubmissionValidation) {
+      async recordValidation(
+        attemptId: string,
+        input: SubmissionValidation,
+        review: string | null = null,
+      ) {
         const id = requireId(attemptId, "attempt");
         const validation = submissionValidationSchema.parse(input);
+        // A fix that passed is pushed only once a person approved what they were shown.
+        const reviewDiff = validation.passed ? reviewDiffSchema.parse(review) : null;
         return db.$transaction(async (tx) => {
           const attempt = await tx.healAttempt.findFirst({ where: { id, orgId } });
           if (attempt === null) throw new NotFoundError("attempt not found");
@@ -828,7 +913,7 @@ function buildSystemScope(ctx: ScopeContext) {
           const { count } = await tx.healAttempt.updateMany({
             where: { id, orgId, status: "VALIDATING" },
             data: validation.passed
-              ? { status: "VALIDATED", validation }
+              ? { status: "AWAITING_APPROVAL", validation, reviewDiff }
               : { status: "REJECTED", validation, endReason: reason, finishedAt: now },
           });
           if (count !== 1) throw new ConflictError("the attempt changed while it was checked");
@@ -873,6 +958,8 @@ function buildSystemScope(ctx: ScopeContext) {
             fix: true,
             branch: true,
             commitSha: true,
+            approvedAt: true,
+            approvedById: true,
             baselineTests: true,
             org: { select: { installationId: true, status: true } },
             failure: {
@@ -935,8 +1022,15 @@ function buildSystemScope(ctx: ScopeContext) {
                 });
                 if (pending > 0) return false;
               }
+              // Approved by a person (D23): the status alone isn't proof (P5.8 re-check M3).
               const { count } = await tx.healAttempt.updateMany({
-                where: { id, orgId, status: "VALIDATED" },
+                where: {
+                  id,
+                  orgId,
+                  status: "VALIDATED",
+                  approvedAt: { not: null },
+                  approvedById: { not: null },
+                },
                 data: { status: "PUBLISHING", branch: name },
               });
               if (count === 0) return false;

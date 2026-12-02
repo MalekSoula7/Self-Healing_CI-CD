@@ -1,8 +1,13 @@
 import "server-only";
 import {
+  PUBLISH_JOB_OPTIONS,
   RULES_QUEUE,
+  SUBMISSIONS_QUEUE,
   WEBHOOKS_QUEUE,
+  publishJobId,
+  submissionJobSchema,
   type RuleJobData,
+  type SubmissionJob,
   type WebhookJobData,
 } from "@pipeheal/shared";
 import { Queue } from "bullmq";
@@ -12,6 +17,7 @@ import { getLogger } from "./logger";
 const cache = globalThis as {
   pipehealWebhooksQueue?: Queue<WebhookJobData>;
   pipehealRulesQueue?: Queue<RuleJobData>;
+  pipehealSubmissionsQueue?: Queue<SubmissionJob>;
 };
 
 function getWebhooksQueue(): Queue<WebhookJobData> {
@@ -93,4 +99,27 @@ function getRulesQueue(): Queue<RuleJobData> {
 /** Asks the worker to compile a proposed custom rule (P3.9). One job per draft. */
 export async function enqueueRuleCompile(data: RuleJobData): Promise<void> {
   await getRulesQueue().add("compile-rule", data, { jobId: `compile-${data.draftId}` });
+}
+
+function getSubmissionsQueue(): Queue<SubmissionJob> {
+  if (cache.pipehealSubmissionsQueue === undefined) {
+    const queue = new Queue<SubmissionJob>(SUBMISSIONS_QUEUE, { connection: getRedis() });
+    queue.on("error", (error) => {
+      getLogger().error({ error: error.message }, "submissions queue error");
+    });
+    cache.pipehealSubmissionsQueue = queue;
+  }
+  return cache.pipehealSubmissionsQueue;
+}
+
+/**
+ * Asks the worker to push an approved fix and open its pull request (D23). The job ID makes it
+ * once; if this is lost, the reconciler queues it (SPEC §2.2).
+ */
+export async function enqueuePublish(job: SubmissionJob): Promise<void> {
+  const data = submissionJobSchema.parse(job);
+  await getSubmissionsQueue().add("publish", data, {
+    jobId: publishJobId(data.attemptId),
+    ...PUBLISH_JOB_OPTIONS,
+  });
 }

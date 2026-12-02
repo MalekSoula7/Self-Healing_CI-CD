@@ -288,6 +288,9 @@ describe("attempts.claimDispatch superseding older heals (P5.5)", () => {
       where: { id: first.attempt.id },
       data: {
         status,
+        // A VALIDATED fix is only published once approved (D23).
+        approvedAt: new Date(),
+        approvedById: "approver",
         sessionOpenedAt: new Date(),
         sessionExpiresAt: new Date(Date.now() + 60_000),
         sessionTokenHash: sha() + sha().slice(0, 24),

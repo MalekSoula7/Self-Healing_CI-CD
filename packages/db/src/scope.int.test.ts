@@ -317,7 +317,10 @@ async function validated() {
     targetSha: a.failure.headSha,
     failingCheck: "test",
   });
-  await db.healAttempt.update({ where: { id: attempt.id }, data: { status: "VALIDATED" } });
+  await db.healAttempt.update({
+    where: { id: attempt.id },
+    data: { status: "VALIDATED", approvedAt: new Date(), approvedById: "approver" },
+  });
   return attempt;
 }
 
@@ -333,6 +336,25 @@ const validation = (passed: boolean) => ({
   changedFiles: 1,
   digest: null,
 });
+
+/** The digest of the submission a person is shown (D23). */
+const DIGEST = "d".repeat(64);
+
+/** An attempt of A's whose fix passed every check and waits for a person (D23). */
+async function awaitingApproval() {
+  const attempt = await a.system.attempts.create({
+    failureId: a.failure.id,
+    targetSha: a.failure.headSha,
+    failingCheck: "test",
+  });
+  await db.healAttempt.update({ where: { id: attempt.id }, data: { status: "VALIDATING" } });
+  await a.system.attempts.recordValidation(
+    attempt.id,
+    { ...validation(true), digest: DIGEST },
+    "--- a/src/cart.ts\n+++ b/src/cart.ts\n",
+  );
+  return attempt;
+}
 
 /** A fresh session-token hash: the column is unique across the whole test database. */
 const sessionHash = () => randomUUID().replaceAll("-", "").repeat(2);
@@ -417,6 +439,14 @@ const crossOrgCases: Record<string, () => Promise<void>> = {
     await expect(a.system.attempts.recordValidation(bAttemptId, validation(false))).rejects.toThrow(
       NotFoundError,
     );
+  },
+  "failures.approveAttempt": async () => {
+    await expect(a.asAdmin.failures.approveAttempt(bAttemptId, DIGEST)).rejects.toThrow(
+      NotFoundError,
+    );
+  },
+  "failures.declineAttempt": async () => {
+    await expect(a.asAdmin.failures.declineAttempt(bAttemptId)).rejects.toThrow(NotFoundError);
   },
   "attempts.acceptSubmission": async () => {
     await expect(a.system.attempts.acceptSubmission(bAttemptId, submissionInput())).rejects.toThrow(
@@ -1048,6 +1078,40 @@ const auditCases: Record<string, () => Promise<Record<string, unknown>[]>> = {
         action: "repository.policy_file",
         target: `repository:${a.repo.id}`,
         metadata: { commitSha, status: "invalid", errors: 1 },
+      },
+    ];
+  },
+  "failures.approveAttempt": async () => {
+    const attempt = await awaitingApproval();
+    await a.asAdmin.failures.approveAttempt(attempt.id, DIGEST);
+    return [
+      { actorType: "SYSTEM", action: "attempt.dispatched", target: `attempt:${attempt.id}` },
+      {
+        actorType: "SYSTEM",
+        action: "attempt.validated",
+        target: `attempt:${attempt.id}`,
+        metadata: { passed: true },
+      },
+      {
+        actorType: "USER",
+        actorId: a.admin.id,
+        action: "attempt.approved",
+        target: `attempt:${attempt.id}`,
+        metadata: { digest: DIGEST },
+      },
+    ];
+  },
+  "failures.declineAttempt": async () => {
+    const attempt = await awaitingApproval();
+    await a.asAdmin.failures.declineAttempt(attempt.id);
+    return [
+      { actorType: "SYSTEM", action: "attempt.dispatched", target: `attempt:${attempt.id}` },
+      { actorType: "SYSTEM", action: "attempt.validated", target: `attempt:${attempt.id}` },
+      {
+        actorType: "USER",
+        actorId: a.admin.id,
+        action: "attempt.declined",
+        target: `attempt:${attempt.id}`,
       },
     ];
   },
@@ -2573,5 +2637,110 @@ describe("custom rule limits (Phase 3 security review)", () => {
         explanation: "x",
       }),
     ).rejects.toThrow();
+  });
+});
+
+describe("approval before anything is pushed (D23)", () => {
+  const status = async (id: string) =>
+    (await db.healAttempt.findUniqueOrThrow({ where: { id } })).status;
+
+  it("leaves a passing fix waiting for a person, with the change they will see", async () => {
+    const attempt = await awaitingApproval();
+
+    const stored = await db.healAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
+    expect(stored).toMatchObject({ status: "AWAITING_APPROVAL", approvedAt: null });
+    expect(stored.reviewDiff).toContain("+++ b/src/cart.ts");
+    // The pull request job can't claim it.
+    await expect(a.system.attempts.claimPublish(attempt.id, "pipeheal/abc-1")).resolves.toBe(false);
+  });
+
+  it("refuses a passing fix without the change to show", async () => {
+    const attempt = await a.system.attempts.create({
+      failureId: a.failure.id,
+      targetSha: a.failure.headSha,
+      failingCheck: "test",
+    });
+    await db.healAttempt.update({ where: { id: attempt.id }, data: { status: "VALIDATING" } });
+
+    await expect(
+      a.system.attempts.recordValidation(attempt.id, { ...validation(true), digest: DIGEST }),
+    ).rejects.toThrow(ZodError);
+    await expect(status(attempt.id)).resolves.toBe("VALIDATING");
+  });
+
+  it("lets an admin approve exactly what was shown, once", async () => {
+    const attempt = await awaitingApproval();
+
+    await expect(a.asAdmin.failures.approveAttempt(attempt.id, "e".repeat(64))).rejects.toThrow(
+      ConflictError,
+    );
+    await expect(status(attempt.id)).resolves.toBe("AWAITING_APPROVAL");
+
+    await a.asAdmin.failures.approveAttempt(attempt.id, DIGEST);
+    const stored = await db.healAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
+    expect(stored).toMatchObject({ status: "VALIDATED", approvedById: a.admin.id });
+    expect(stored.approvedAt).toBeInstanceOf(Date);
+    await expect(a.asAdmin.failures.approveAttempt(attempt.id, DIGEST)).rejects.toThrow(
+      ConflictError,
+    );
+    await expect(a.asAdmin.failures.declineAttempt(attempt.id)).rejects.toThrow(ConflictError);
+  });
+
+  it("never lets the pull request job claim a fix nobody approved", async () => {
+    const attempt = await a.system.attempts.create({
+      failureId: a.failure.id,
+      targetSha: a.failure.headSha,
+      failingCheck: "test",
+    });
+    await db.healAttempt.update({ where: { id: attempt.id }, data: { status: "VALIDATED" } });
+
+    await expect(a.system.attempts.claimPublish(attempt.id, "pipeheal/abc-1")).resolves.toBe(false);
+    await expect(status(attempt.id)).resolves.toBe("VALIDATED");
+  });
+
+  it("refuses members and the worker", async () => {
+    const attempt = await awaitingApproval();
+
+    await expect(a.asMember.failures.approveAttempt(attempt.id, DIGEST)).rejects.toThrow(
+      ForbiddenError,
+    );
+    await expect(a.asMember.failures.declineAttempt(attempt.id)).rejects.toThrow(ForbiddenError);
+    await expect(a.system.failures.approveAttempt(attempt.id, DIGEST)).rejects.toThrow(
+      ForbiddenError,
+    );
+    await expect(a.system.failures.declineAttempt(attempt.id)).rejects.toThrow(ForbiddenError);
+    await expect(status(attempt.id)).resolves.toBe("AWAITING_APPROVAL");
+  });
+
+  it("refuses a fix that never passed, even one whose status was forced", async () => {
+    const attempt = await a.system.attempts.create({
+      failureId: a.failure.id,
+      targetSha: a.failure.headSha,
+      failingCheck: "test",
+    });
+    await db.healAttempt.update({
+      where: { id: attempt.id },
+      data: { status: "AWAITING_APPROVAL", validation: { ...validation(false), digest: DIGEST } },
+    });
+
+    await expect(a.asAdmin.failures.approveAttempt(attempt.id, DIGEST)).rejects.toThrow(
+      ConflictError,
+    );
+  });
+
+  it("ends a declined fix, and hands its failure to a person", async () => {
+    const attempt = await awaitingApproval();
+
+    await a.asAdmin.failures.declineAttempt(attempt.id);
+
+    const stored = await db.healAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
+    expect(stored).toMatchObject({ status: "REJECTED", endReason: "declined in the dashboard" });
+    expect(stored.finishedAt).toBeInstanceOf(Date);
+    await expect(
+      db.pipelineFailure.findUniqueOrThrow({ where: { id: a.failure.id } }),
+    ).resolves.toMatchObject({ status: "NEEDS_HUMAN" });
+    await expect(a.asAdmin.failures.approveAttempt(attempt.id, DIGEST)).rejects.toThrow(
+      ConflictError,
+    );
   });
 });

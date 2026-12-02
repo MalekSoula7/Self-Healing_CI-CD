@@ -30,7 +30,7 @@ When a failure can't or shouldn't be fixed by a code change (infrastructure, mis
 8. In the runner, the heal action exchanges its GitHub OIDC token for a short-lived gateway session, checks out `target_sha`, installs, reproduces the failure, records a baseline test inventory.
 9. Agent loop (§7): the model runs on our server; the runner only executes allowlisted tools and returns results. Every edit is policy-checked immediately.
 10. On `submit_fix`, the runner runs the full configured checks and uploads changed files + reports. The server fetches the original files itself, recomputes the diff, and runs the full policy: static + behavioral + soft-rule judge.
-11. Pass: server creates branch `pipeheal/<shortId>-<n>` from `target_sha`, commits, opens a PR against the failing branch, requests review from the head commit author.
+11. Pass: the fix waits for a person (D23, §2.9). Nothing is pushed until an admin approves the change the server rebuilt. Approved: server creates branch `pipeheal/<shortId>-<n>` from `target_sha`, commits, opens a PR against the failing branch, requests review from the head commit author.
 12. CI runs on the PR. Green: `VERIFIED`. Red: one retry with the new failure as context if the budget allows, otherwise `NEEDS_HUMAN` with a PR comment. No CI on the PR: `UNVERIFIED` after a timeout (§2.2).
 13. PR merged or closed: outcome recorded.
 
@@ -117,9 +117,30 @@ Before claiming, the dispatcher reads the failing branch's tip.
 
 **Loops.** Runs on `pipeheal/*` never open a failure, and the healer's own runs are ignored. If a merged fix breaks the branch again, that is a new failure; a person merged it, and the attempt caps (D18) bound what follows.
 
+### 2.9 Approval before anything is pushed, in code (D23)
+
+A fix is model-written code. Once pushed, the customer's CI runs it with whatever secrets those runs get, and an instruction injected through a CI log could exploit that (SPEC §15, H1). So a person approves every push, retries included.
+
+1. **Waiting.** A submission that passes every check ends `AWAITING_APPROVAL`, not `VALIDATED`. The attempt stores `reviewDiff`: the change as the server rebuilt it from GitHub's originals (the judge's renderer), never the runner's reported diff. For a retry it is the whole change since the healed commit.
+2. **Shown whole, or not pushed.** The review text is rendered line by line, so nothing in one line can hide another. Added lines are shown exactly as they will be committed. The validator refuses the fix (REJECTED) when:
+   - the diff is over 400,000 characters;
+   - an added line looks like a secret, alone or across added lines (it would have to be redacted, so its reviewer couldn't see it);
+   - an added line holds an invisible, line-breaking or direction-changing character (Unicode format and control characters other than tab, line and paragraph separators, and blank-looking letters and marks such as the Hangul fillers, the braille blank and variation selectors), since it would read differently from what runs.
+
+   Every other line (headers, context, removed lines) is redacted on its own, its hidden characters shown as `⟦U+XXXX⟧`. A CRLF file's line endings aren't shown.
+3. **The decision** (`failures.approveAttempt` / `declineAttempt`, member scope):
+   - ADMIN or above, and only a signed-in person: the worker's system scope is refused.
+   - Approval names the digest of the submission the page showed. A different digest, a fix that never passed, or one no longer waiting is refused (the page says so).
+   - Approve: `VALIDATED`, with `approvedById` and `approvedAt`, then the dashboard queues `publish`. If that job is lost, the reconciler queues it (§2.2).
+   - Decline: `REJECTED` ("declined in the dashboard"), and the failure goes to `NEEDS_HUMAN`.
+   - Both write an audit row.
+4. **Publishing needs the approval itself, not only the status.** `claimPublish`, the publish job and the reconciler all require `approvedAt` and `approvedById`. Fixes VALIDATED before approvals existed were ended by a migration (`REJECTED`, their failures `NEEDS_HUMAN`).
+5. **On the page,** the runner-reported diff is hidden while a fix waits, and labelled as the runner's otherwise. No page may be framed (`frame-ancestors 'none'`), so the button can't be clickjacked.
+6. **Meanwhile** the attempt doesn't hold its repository (it isn't in flight), a newer failure on the branch supersedes it (§2.8), a contested runner session fails it, and the publish job and the reconciler ignore it.
+
 ### 2.5 The pull request, in code (P5.2)
 
-A passing validation queues `publish` on the `submissions` queue.
+An approval (§2.9) queues `publish` on the `submissions` queue.
 
 1. **Re-check, then claim.** Before any write, the job checks:
    - the org and repository are still enabled;
@@ -172,7 +193,7 @@ A passing validation queues `publish` on the `submissions` queue.
    - Every configured check (build, lint, typecheck, test), and the failing check, must have been run and must have passed.
    - The AI judge (§8.7) runs only when all of that passed, on a redacted diff.
 4. **Result.**
-   - The attempt ends VALIDATED (P5.2 opens the PR) or REJECTED (the failure becomes FAILED), with the result stored in `HealAttempt.validation`.
+   - The attempt ends AWAITING_APPROVAL (§2.9; once approved, P5.2 opens the PR) or REJECTED (the failure becomes FAILED), with the result stored in `HealAttempt.validation`.
    - A job whose retries are spent ends the attempt REJECTED ("couldn't be checked") rather than leaving it VALIDATING.
 
 ### 2.3 Dispatch, in code (P4.8)
@@ -746,13 +767,13 @@ Every tenant table carries `orgId`. Indexes on (orgId, createdAt) and lookup key
 - `/[org]/policy`: org defaults, custom rules (compile + confirm), effective policy preview with provenance, version history, dry run
 - `/[org]/settings`: members & roles, budgets, billing, audit log
 
-The failure page (P5.6) shows each attempt: its status and why it ended, tokens and model time (no money: D11), the pull request and its outcome, the model's account, the server's checks, the change (the last edit's diff, as the runner reported it) and every step. Members read it through `failures.timeline`, which never returns a session hash or the uploaded files, and everything is rendered as text. Not yet: live updates by polling, and feedback.
+The failure page (P5.6) shows each attempt: its status and why it ended, tokens and model time (no money: D11), the pull request and its outcome, the model's account, the server's checks, the change (the last edit's diff, as the runner reported it) and every step. A fix waiting for approval (D23) shows the server-built change with Approve and Decline buttons for admins; once decided, that change stays visible. Members read it through `failures.timeline`, which never returns a session hash or the uploaded files, and everything is rendered as text. Not yet: live updates by polling, and feedback.
 
 `[org]` is the tenant's GitHub login, which works for organizations and personal accounts alike.
 
 Onboarding workflow selection: list each repo's workflows, pre-select the CI-looking ones (triggered by `push` or `pull_request`, no job with `environment:`, no deploy/release/publish in the name or path), and let the user confirm. Changes later happen on `/[org]/repos/[repo]`.
 
-RBAC: OWNER (billing, members, everything), ADMIN (policy, repos, manual heal), MEMBER (read, feedback). Status updates by polling (TanStack Query) in v1.
+RBAC: OWNER (billing, members, everything), ADMIN (policy, repos, manual heal, approving fixes: D23), MEMBER (read, feedback). Status updates by polling (TanStack Query) in v1.
 
 ---
 
@@ -822,7 +843,14 @@ Raised in the 2026-09-27 alignment, to decide in the phase named:
 - **Resolved (D14), was CHECKPOINT 3 from the P3.6 red team:** rules no stated rule covers, each cheap and statically checkable, to add or not: tautological assertions (`expect(true).toBe(true)`, `assert True`, tuple asserts); assertions inside `try/catch` or `except AssertionError`; unawaited `.resolves`/`.rejects`; retry settings (`jest.retryTimes`, `{ retry }`); mocking the module under test; in source, test-environment detection (`VITEST`, `"pytest" in sys.modules`), empty `catch {}`/`except: pass`, test-framework monkeypatching or pytest hooks, `as any`/`as unknown as`, warning filters; imports of packages no manifest declares. Decided in D14: the tricks above become rules, except mocking the module under test and undeclared imports (later, server side); packed lines count as several; doctests count as tests; edits under file-wide suppressions open a draft PR. Still open: checking that a lockfile only moves the bumped packages (Phase 4; the default `frozen` makes it rare).
 - **Phase 4 (from P3.6):** the server must refuse a path whose ancestor isn't a directory in the base tree (writing through a symlinked directory, or under an existing file); treat an empty JUnit baseline (the suite didn't compile) and a missing or zero-test report as "behavioral checks unavailable" or a failure; resolve protected configs' `extends` and local plugins.
 - **From the P5.8 security review and its re-check (2026-11-30):**
-  - **Untrusted code in customer CI (H1, open, a product decision).** A fix is pushed to `pipeheal/*` and a pull request opened before any person reads it, so the customer's CI runs model-written code with whatever secrets those runs get. An instruction injected through a CI log could use that. Options: require, and verify, that runs on `pipeheal/**` get no secrets, deploy rights or write token; or require approval in the dashboard before anything is pushed. A built-in check for network, environment and process access would only be best effort. Decide before `HEAL_DISPATCH` is on outside the sandbox.
+  - **Untrusted code in customer CI (H1): decided, D23 (approval in the dashboard, built 2026-12-02).** Follow-ups:
+    - A fix waiting for approval has no expiry yet: it ends only when decided or superseded, and its failure stays `HEALING`.
+    - Approval can come long after validation, and publish doesn't re-run the policy, so rules tightened in between aren't applied. Expire waiting fixes, or re-validate when the policy version changed (re-check L4).
+    - A retry is shown as the whole change since the healed commit. A small addition can hide in a large fix that was already approved. Also show the retry's own increment (re-check L1).
+    - The secret heuristic refuses some ordinary fixes (`password: z.string()`, `apiKey: config.apiKey`), and the refusal counts against the caps. Measure it on the eval set (Phase 8). If it is common, show such fixes with a warning instead (re-check L3).
+    - Lookalike letters (a Cyrillic `а` for a Latin `a`) aren't flagged in the review. Add a confusables check on added identifiers and on import and package names (re-check).
+    - Nobody is notified that a fix is waiting (Phase 7).
+    - Skipping approval for repositories whose `pipeheal/**` runs provably get no secrets (option B) would need its own decision. Original finding: a fix is pushed to `pipeheal/*` and a pull request opened before any person reads it, so the customer's CI runs model-written code with whatever secrets those runs get. An instruction injected through a CI log could use that. Options: require, and verify, that runs on `pipeheal/**` get no secrets, deploy rights or write token; or require approval in the dashboard before anything is pushed. A built-in check for network, environment and process access would only be best effort. Decide before `HEAL_DISPATCH` is on outside the sandbox.
   - **Checkouts that rewrite line endings** (Windows runners with `autocrlf`, `eol=crlf`, LFS or `ident` filters) never match the replay, so their fixes are refused. Onboarding (P6.2) should require an LF checkout in the healer job.
   - **A runner can drop every edit to one path** by reporting them all failed and leaving the path out: that file stays as it was, and policy and judge still check the rest.
   - **Redacted test names** are marked with a hash keyed from the App's private key and the repository, so rotating that key between a baseline and its run refuses that fix once.
@@ -954,6 +982,7 @@ Raised in the 2026-09-27 alignment, to decide in the phase named:
 | D11 | 2026-11-25 | Self-hosted open-weight models on Ollama replace the Anthropic API, for triage and healing, in development and production (§3, §4, §7.5, §12, §13). Default `qwen3:14b` for both. Supersedes D6. | Chosen by Malek: the application's host has a GPU (RTX 3060 12 GB), so no per-token cost and no third-party model provider. Trade-offs: one GPU serializes model calls, and a 14B model heals less than a frontier model (measured by the Phase 8 evals). |
 | D12 | 2026-11-25 | The per-attempt cost cap becomes a model-token cap: `limits.maxModelTokensPerAttempt`, default 300,000, plan maximum 2,000,000 (§8.2 INV-CAPS, §8.3) | Chosen by Malek. With self-hosted models (D11) a dollar cap never triggers; tokens are what an attempt spends on the GPU, and Ollama reports them per call. The wall-clock cap stays. |
 | D13 | 2026-11-25 | Org defaults and the repo dashboard override (an admin may loosen); `.pipeheal.yml`, `code` custom rules and org guardrails only tighten (§8.1, §8.4) | Chosen by Malek over "most restrictive wins everywhere", where the org defaults were a floor no repository could go below. Guardrails keep a ceiling; the repo file, which anyone who can push may edit, still can't loosen anything. |
+| D23 | 2026-12-02 | Every fix, retries included, waits `AWAITING_APPROVAL` until an ADMIN or OWNER approves it in the dashboard; only then is anything pushed (§2.9). The approval names the digest of the server-built change it was shown | P5.8 security review H1: pushing a fix runs model-written code in the customer's CI with its secrets, before anyone read it. Option A of three (B: verified locked-down CI for `pipeheal/**`; C: a best-effort code rule). Recommended by Claude, chosen by Malek (2026-12-02). |
 | D22 | 2026-11-28 | A fix is `VERIFIED` only when no watched workflow failed on PipeHeal's commit and every originally failing job and step ran and passed there in a `push` or `pull_request` run. Otherwise it ends `UNVERIFIED` (§2.6) | §9.1 says "green" without defining it. A run can succeed with the failing job skipped, and a `push`-only workflow may not run on the PR at all: calling that verified would be false. The cost is more `UNVERIFIED` results. Proposed by Claude, confirmed by Malek (2026-11-28). |
 | D21 | 2026-11-27 | The soft-rule judge fails closed. A judge rule it couldn't judge rejects the submission like a violation: past the rule cap, a diff too large to read whole, no valid answer, the model unreachable, or the deadline (§8.7) | SPEC §8.7 says what a violation does, not what happens when the judge can't decide. Failing open would let an attacker skip team rules by padding the diff or flooding `.pipeheal.yml`. The cost is that a flaky model or a large fix blocks the PR. Proposed by Claude, confirmed by Malek (2026-11-28). |
 | D20 | 2026-11-27 | The healer job runs in a GitHub environment (`environment: pipeheal`), which the gateway requires as an OIDC claim; setup steps don't cache (§15) | P4.5 security review H1: code under test can mint default-branch OIDC tokens and write the default-branch cache from inside the healer job. It changes what customers set up. Proposed by Claude, confirmed by Malek (2026-11-28). |

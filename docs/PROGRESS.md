@@ -1343,3 +1343,27 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
 - **Seen, not fixed:** restarting the worker during a model call delays that turn by a few minutes (BullMQ's stall recovery), and qwen3 sometimes repeats an edit that already applied.
 - **P5.7:** `docs/E2E.md` written. `pnpm repo:commands` sets a sandbox repository's commands until onboarding does (P6.2). Running the checklist needs Malek (a public tunnel to the gateway, the healer workflow in the demo repository, and H1 decided). Not ticked.
 - **Gate:** typecheck, lint, format, 2,646 tests.
+
+## 2026-12-02 · H1 decided: approval before anything is pushed (D23)
+
+- **Decision (Malek):** option A. Every fix, retries included, waits for an admin's approval in the dashboard before PipeHeal pushes anything (SPEC §2.9, D23).
+- **Built:**
+  - New attempt status `AWAITING_APPROVAL`, and `reviewDiff`, `approvedById`, `approvedAt` (migration `review_approval`).
+  - The validator stores the change as the server rebuilt it from GitHub's originals and no longer queues the publish.
+  - The review text is rendered line by line. Added lines are shown exactly; a fix is refused if one looks like a secret or holds an invisible or direction-changing character. Other lines are redacted one at a time, with hidden characters shown as escapes. A diff too large to show whole is refused.
+  - `failures.approveAttempt(attemptId, digest)` and `failures.declineAttempt(attemptId)`: ADMIN or above, a person only (the worker is refused), compare-and-set, an audit row. Approval names the digest of the change shown.
+  - Declining ends the attempt `REJECTED`; its failure goes to `NEEDS_HUMAN`.
+  - The failure page shows the change with Approve and Decline buttons to admins. The approval queues `publish` (the queue's name and job shape moved to `@pipeheal/shared`); the reconciler queues it if that is lost.
+- **Security review of the approval gate, and of commits 9d2315a..44ed5ea:** no critical or high findings. Fixed, with tests:
+  - M1: one redaction (a private key's armor in a context line) could swallow later added lines.
+  - M2: invisible and bidi characters reached the reviewer unmarked.
+  - M3: publishing trusted the status alone. Now `claimPublish`, the publish job and the reconciler require a recorded approval, and a migration (`end_unapproved_validated`) ended fixes validated before approvals existed.
+  - L2: the runner-reported diff is hidden while a fix waits.
+  - L5: no page may be framed.
+  - L6: the redirect uses the attempt's own failure.
+  - L7: an empty `new_str` (a deletion) was dropped, so the model couldn't delete text. Argument-name lookups no longer read inherited keys, which had crashed on an argument named `constructor`.
+- **Recorded, not fixed (SPEC §15):** no expiry for a waiting fix and no re-validation at approval (L4); retries are shown as the whole change (L1); the secret heuristic refuses some ordinary fixes (L3); no notification yet.
+- **Re-check of the fixes:** all confirmed except part of M2. Blank-looking identifier characters (U+3164 HANGUL FILLER, the "invisible backdoor") still passed. Hidden characters are now found by Unicode category (format, control, separators), plus the blank letters and marks; a test covers each range. Lookalike letters are recorded in SPEC §15.
+- **P5.8 ticked:** H1 is decided and built, and every finding is fixed or recorded in SPEC §15. `HEAL_DISPATCH` stays sandbox-only until P5.7 runs.
+- **Not verified:** the approval page in a browser (e2e can't sign in); it runs in P5.7.
+- **Gate:** typecheck, lint, format, 2,688 tests.

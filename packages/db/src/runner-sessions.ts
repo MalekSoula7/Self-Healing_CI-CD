@@ -63,7 +63,13 @@ const ATTEMPT_FOR_SESSION = {
 } as const;
 
 /** Attempts a contested session still ends: nothing of theirs is being written to GitHub yet. */
-const CONTESTABLE: AttemptStatus[] = ["RUNNING", "AWAITING_SUBMISSION", "VALIDATING", "VALIDATED"];
+const CONTESTABLE: AttemptStatus[] = [
+  "RUNNING",
+  "AWAITING_SUBMISSION",
+  "VALIDATING",
+  "AWAITING_APPROVAL",
+  "VALIDATED",
+];
 
 /** `component` names the caller in the audit log (e.g. "gateway"). */
 export function runnerSessions(db: Db, component: string) {

@@ -51,11 +51,16 @@ type Publication = NonNullable<Awaited<ReturnType<SystemScope["attempts"]["publi
 export async function recordUnpublishable(db: Db, job: ValidationJob): Promise<void> {
   const system = await forSystem(db, job.orgId, "publisher");
   const found = await system.attempts.publication(job.attemptId);
-  if (found?.status !== "VALIDATED") return;
+  if (!approved(found)) return;
   const branch = healBranchName(found.failure.id, found.attemptNo);
   if (await system.attempts.claimPublish(job.attemptId, branch)) {
     await system.attempts.failPublish(job.attemptId, "the pull request couldn't be opened");
   }
+}
+
+/** Validated and approved by a person (D23): nothing else is ever pushed (P5.8 re-check M3). */
+function approved(found: Publication | null): found is Publication {
+  return found?.status === "VALIDATED" && found.approvedAt !== null && found.approvedById !== null;
 }
 
 /** The attempt's branch: unique per failure (a UUIDv7's random tail) and attempt. */
@@ -204,7 +209,7 @@ export async function publishAttempt(
 ): Promise<void> {
   const system = await forSystem(deps.db, job.orgId, "publisher");
   const found = await system.attempts.publication(job.attemptId);
-  if (found?.status !== "VALIDATED") return;
+  if (!approved(found)) return;
   const { failure } = found;
   const { repo } = failure;
   if (found.org.status !== "ACTIVE" || !repo.enabled || repo.removedFromInstallationAt !== null) {

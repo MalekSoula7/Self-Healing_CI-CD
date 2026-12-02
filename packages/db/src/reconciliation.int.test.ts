@@ -88,7 +88,7 @@ describe("reconciliation.due", () => {
     const opened = await dispatched();
     await opened.set({ status: "PR_OPENED", prOpenedAt: ago(11) });
     const recent = await dispatched();
-    await recent.set({ status: "VALIDATED" });
+    await recent.set({ status: "VALIDATED", approvedAt: new Date(), approvedById: "approver" });
 
     const due = await reconciliation(db).due(new Date(), ALL);
 

@@ -4,8 +4,9 @@
 // (`replay`, P5.8 M1), rebuilds the diff from them and runs the full policy:
 // static checks, the behavioral comparison with the step-1 baseline, the checks the runner
 // reported, then (only when all of that passed, to spare the GPU) the AI judge on the team's
-// judge rules. The attempt ends VALIDATED or REJECTED with what was found; it never stays
-// VALIDATING silently (P5.1 review M1). Stored JSON is re-validated before use. A retry (P5.3d)
+// judge rules. The attempt ends AWAITING_APPROVAL, with the change a person will approve before
+// anything is pushed (D23), or REJECTED with what was found; it never stays VALIDATING silently
+// (P5.1 review M1). Stored JSON is re-validated before use. A retry (P5.3d)
 // is checked as the whole change: every attempt's files over the commit the first one healed,
 // against that attempt's baseline, so two attempts can't do together what one may not.
 import {
@@ -26,6 +27,7 @@ import {
 import { ZodError } from "zod";
 import { judgeSubmission, type JudgeModel } from "../judge-model";
 import { recordedEdits, replayProblem } from "../replay";
+import { reviewDiff } from "../review-diff";
 import { checkSubmission, submissionDigest, withJudge } from "../submission-check";
 import type { ValidationJob } from "./submissions";
 
@@ -38,8 +40,6 @@ export interface ValidateDeps {
   db: Db;
   githubApp: GitHubApp | null;
   judge: JudgeModel;
-  /** Queues the pull request of a submission that passed (P5.2). */
-  enqueuePublish: (job: ValidationJob) => Promise<void>;
   now?: () => number;
 }
 
@@ -255,8 +255,16 @@ export async function validateSubmission(
     );
     result = withJudge(validation, judged.report.outcomes, judged.decision.passed);
   }
-  await system.attempts.recordValidation(job.attemptId, result);
-  if (result.passed) await deps.enqueuePublish(job);
+  // What a person approves (D23). A fix they couldn't be shown whole isn't pushed.
+  const review = result.passed ? reviewDiff(changes) : null;
+  if (review?.ok === false) {
+    result = { ...result, passed: false, reasons: [...result.reasons, review.reason] };
+  }
+  await system.attempts.recordValidation(
+    job.attemptId,
+    result,
+    review?.ok === true ? review.text : null,
+  );
   // IDs and counts only: no file contents, no model text.
   log.info(
     {

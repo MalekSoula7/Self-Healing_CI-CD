@@ -1,18 +1,25 @@
 // The `submissions` queue (SPEC §4, P5.1-P5.2): one `validate` job per attempt checks the runner's
-// submission on the server (the diff rebuilt from the target commit, static + behavioral + judge),
-// then a passing one queues `publish`, which opens the pull request. The gateway queues `validate`
-// once the upload is stored; job IDs make repeats no-ops.
+// submission on the server (the diff rebuilt from the target commit, static + behavioral + judge).
+// A passing one waits for a person (D23); the dashboard queues `publish` once they approve, which
+// opens the pull request. The gateway queues `validate` once the upload is stored; job IDs make
+// repeats no-ops.
+import {
+  PUBLISH_JOB_OPTIONS,
+  SUBMISSIONS_QUEUE,
+  publishJobId,
+  submissionJobSchema,
+  type SubmissionJob,
+} from "@pipeheal/shared";
 import type { Logger } from "@pipeheal/shared/logger";
 import { Queue, UnrecoverableError, Worker } from "bullmq";
 import type { Redis } from "ioredis";
-import { z } from "zod";
 import { publishAttempt, recordUnpublishable, type PublishDeps } from "./publish";
 import { recordUncheckable, validateSubmission, type ValidateDeps } from "./validate";
 
-export const SUBMISSIONS_QUEUE = "submissions";
+export { SUBMISSIONS_QUEUE };
 
-export const validationJobSchema = z.strictObject({ orgId: z.uuid(), attemptId: z.uuid() });
-export type ValidationJob = z.infer<typeof validationJobSchema>;
+export const validationJobSchema = submissionJobSchema;
+export type ValidationJob = SubmissionJob;
 
 // `prefix` isolates keys (tests use a unique one); production uses BullMQ's default.
 export function createSubmissionsQueue(connection: Redis, prefix?: string) {
@@ -49,16 +56,10 @@ export interface SubmissionsDeps extends ValidateDeps, PublishDeps {
   logger: Logger;
 }
 
-/** Queues an attempt's pull request once its submission passed. The job ID makes it once. */
+/** Queues an approved attempt's pull request (D23). The job ID makes it once. */
 export async function enqueuePublish(queue: SubmissionsQueue, job: ValidationJob): Promise<void> {
   const data = validationJobSchema.parse(job);
-  await queue.add("publish", data, {
-    jobId: `publish-${data.attemptId}`,
-    attempts: 3,
-    backoff: { type: "exponential", delay: 5_000 },
-    removeOnComplete: 1_000,
-    removeOnFail: 1_000,
-  });
+  await queue.add("publish", data, { jobId: publishJobId(data.attemptId), ...PUBLISH_JOB_OPTIONS });
 }
 
 const PENDING_STATES = new Set(["waiting", "active", "delayed", "prioritized", "waiting-children"]);

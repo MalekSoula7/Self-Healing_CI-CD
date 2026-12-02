@@ -40,6 +40,7 @@ export {
   fixSummarySchema,
   submissionValidationSchema,
   testInventoryRecordSchema,
+  MAX_REVIEW_DIFF_CHARS,
   type FixSummary,
   type PullRequestRecord,
   type SubmissionValidation,

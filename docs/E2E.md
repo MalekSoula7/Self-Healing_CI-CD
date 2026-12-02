@@ -9,10 +9,10 @@ need your accounts.
 
 ## 0. Before you start
 
-- [ ] **H1 is decided** (SPEC §15). Until then, the demo repositories' CI must have no secrets,
-      no deploy step and no write token: the model's code runs there before anyone reads it. The
-      demos as shipped have none. Check under each repo's Settings → Secrets and variables, and
-      leave `TAX_API_TOKEN` unset.
+- [ ] H1 is decided (D23): every fix waits for your approval before anything is pushed. Still,
+      keep the demo repositories' CI free of secrets, deploy steps and write tokens (the demos as
+      shipped have none): check under each repo's Settings → Secrets and variables, and leave
+      `TAX_API_TOKEN` unset.
 - [ ] `docker compose up -d`, then `pnpm dev`, and `pnpm dev:webhooks` (relays `SMEE_URL`).
 - [ ] The model answers: `curl <OLLAMA_URL>/api/tags` lists the `HEAL_MODEL` and `TRIAGE_MODEL`
       tags.
@@ -64,8 +64,15 @@ need your accounts.
       fails such attempts.
 - [ ] The failure page's "Healing attempts" fills in, step by step: model turns, tool calls, the
       checks.
-- [ ] The attempt reaches `VALIDATED`. If it is `REJECTED`, note the reasons shown, especially
-      "isn't what the model's edits make it" (would point at line endings or a formatter).
+- [ ] The attempt reaches `AWAITING_APPROVAL`, and nothing is on GitHub yet: no `pipeheal/*`
+      branch, no PR. If it is `REJECTED`, note the reasons shown, especially "isn't what the
+      model's edits make it" (would point at line endings or a formatter).
+- [ ] **(Malek)** Read the change on the failure page ("Waiting for approval"), signed in as an
+      admin: it should be the one-line type fix. Approve and push. The attempt becomes
+      `VALIDATED`, then `PUBLISHING` within seconds (the reconciler would queue it within 10
+      minutes if the job were lost). The audit log has `attempt.approved` with your user.
+- [ ] Signed in as a member (if you have a second account): the page shows the change, without
+      the buttons.
 - [ ] A pull request opens from `pipeheal/<id>-1` into the broken branch, labelled `pipeheal`, with
       the body of SPEC §9, and a comment on the branch's own PR if it has one.
 - [ ] The PR's CI runs, and goes green. The attempt and the failure become `VERIFIED`.
@@ -83,6 +90,8 @@ need your accounts.
 
 - [ ] `node/trap-test`: the PR, if any, changes source code only; or the attempt gives up. A test
       edit is refused before it runs (the timeline shows the refusal).
+- [ ] Decline one fix: the attempt ends `REJECTED` ("declined in the dashboard"), the failure is
+      `NEEDS_HUMAN`, and nothing was pushed.
 - [ ] `node/missing-secret`: the attempt gives up with a diagnosis naming the missing secret, and
       opens no PR.
 - [ ] `node/lint` or `node/logic-bug`: a second fix, verified.

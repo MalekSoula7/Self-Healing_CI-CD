@@ -1,14 +1,19 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AttemptTimeline } from "@/components/attempt-timeline";
+import { hasRole } from "@pipeheal/db";
 import { requireOrgMember } from "@/lib/auth/session";
 import { label, percent, shortSha, storedRecentChanges, storedSignals } from "@/lib/failures";
 
 // SPEC §11: one failure: its triage (category, summary), the healing attempts and their
 // timelines, each failed job's error window and signals, and what changed since the last green
 // commit. Windows and diffs are customer content, already redacted: text, never markup.
-export default async function FailurePage({ params }: PageProps<"/[org]/failures/[id]">) {
+export default async function FailurePage({
+  params,
+  searchParams,
+}: PageProps<"/[org]/failures/[id]">) {
   const { org, id } = await params;
+  const { approval } = await searchParams;
   const scope = await requireOrgMember(org);
   const failure = await scope.failures.get(id);
   if (failure === null) notFound();
@@ -40,10 +45,21 @@ export default async function FailurePage({ params }: PageProps<"/[org]/failures
 
       <section className="flex flex-col gap-4">
         <h2 className="text-xl font-semibold">Healing attempts</h2>
+        {approval === "stale" ? (
+          <p role="alert" className="text-sm text-destructive">
+            That fix changed or was already decided, so nothing was done. Check it again below.
+          </p>
+        ) : null}
         {attempts.length === 0 ? (
           <p className="text-sm text-muted-foreground">No healer has run for this failure.</p>
         ) : (
-          attempts.map((attempt) => <AttemptTimeline key={attempt.id} attempt={attempt} />)
+          attempts.map((attempt) => (
+            <AttemptTimeline
+              key={attempt.id}
+              attempt={attempt}
+              approval={{ org, failureId: failure.id, canApprove: hasRole(scope.role, "ADMIN") }}
+            />
+          ))
         )}
       </section>
 

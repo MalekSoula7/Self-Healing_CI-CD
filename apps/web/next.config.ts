@@ -23,6 +23,19 @@ const nextConfig: NextConfig = {
   transpilePackages: ["@pipeheal/shared", "@pipeheal/db", "@pipeheal/github"],
   turbopack: { root: repoRoot },
   outputFileTracingRoot: repoRoot,
+  // No page may be framed, by any site: a framed "Approve and push" could be clickjacked
+  // (D23, P5.8 re-check L5).
+  headers() {
+    return Promise.resolve([
+      {
+        source: "/:path*",
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+          { key: "X-Frame-Options", value: "DENY" },
+        ],
+      },
+    ]);
+  },
 };
 
 export default nextConfig;
