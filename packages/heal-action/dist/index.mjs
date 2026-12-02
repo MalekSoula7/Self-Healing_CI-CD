@@ -6,7 +6,7 @@ var __export = (target, all) => {
 };
 
 // src/main.ts
-import { lstat as lstat2, readdir as readdir2, readFile as readFile2, stat as stat2 } from "node:fs/promises";
+import { lstat as lstat2, readdir as readdir2, readFile as readFile2, stat as stat2, unlink } from "node:fs/promises";
 import { join as join2 } from "node:path";
 
 // ../shared/src/repo-path.ts
@@ -20674,27 +20674,39 @@ async function check3(workspace, commands, name, timeoutMs) {
   });
   return { name, exitCode: result.exitCode, output: result.output };
 }
-async function collectReports(workspace, glob) {
+async function reportFiles(workspace, glob, limit) {
   const compiled = glob === null ? null : compileGlob(glob);
   if (compiled === null) return [];
-  const reports = [];
+  const found = [];
   const walk = async (dir, prefix, depth) => {
-    if (depth > 8 || reports.length >= LIMITS.reports) return;
+    if (depth > 8 || found.length >= limit) return;
     for (const entry of await readdir2(dir, { withFileTypes: true })) {
-      if (reports.length >= LIMITS.reports) return;
+      if (found.length >= limit) return;
       if (entry.name === ".git" || entry.name === "node_modules") continue;
       const path = `${prefix}${entry.name}`;
       if (entry.isDirectory()) {
         await walk(join2(dir, entry.name), `${path}/`, depth + 1);
       } else if (entry.isFile() && globMatches(compiled, path)) {
-        const full = join2(dir, entry.name);
-        if ((await stat2(full)).size > LIMITS.reportChars) continue;
-        reports.push({ path, xml: await readFile2(full, "utf8") });
+        found.push({ path, full: join2(dir, entry.name) });
       }
     }
   };
   await walk(workspace.root, "", 0);
+  return found;
+}
+async function collectReports(workspace, glob) {
+  const reports = [];
+  for (const { path, full } of await reportFiles(workspace, glob, LIMITS.reports)) {
+    if ((await stat2(full)).size > LIMITS.reportChars) continue;
+    reports.push({ path, xml: await readFile2(full, "utf8") });
+  }
   return reports;
+}
+var MAX_CLEARED_REPORTS = 1e3;
+async function clearReports(workspace, glob) {
+  for (const { full } of await reportFiles(workspace, glob, MAX_CLEARED_REPORTS)) {
+    await unlink(full);
+  }
 }
 async function submissionFiles(workspace, touched) {
   const files = [];
@@ -20715,9 +20727,16 @@ async function loop(client, token, workspace, session, deadline, log, touched) {
   const { commands } = session.attempt;
   const timeout = () => Math.min(CHECK_TIMEOUT_MS, remaining());
   const install = await check3(workspace, commands, "install", timeout());
+  const installed = install === null || install.exitCode === 0;
+  const { failingCheck, junitGlob } = session.attempt;
   let reproduction = install;
-  if ((install === null || install.exitCode === 0) && session.attempt.failingCheck !== "install") {
-    reproduction = await check3(workspace, commands, session.attempt.failingCheck, timeout());
+  await clearReports(workspace, junitGlob);
+  if (installed && failingCheck !== "install") {
+    reproduction = await check3(workspace, commands, failingCheck, timeout());
+  }
+  if (installed && failingCheck !== "install" && failingCheck !== "test" && junitGlob !== null) {
+    const tests = await check3(workspace, commands, "test", Math.min(timeout(), remaining() / 3));
+    if (tests !== null) log(`ran the tests for a baseline: exit code ${String(tests.exitCode)}`);
   }
   const start = reproduction ?? {
     name: session.attempt.failingCheck,
@@ -20797,6 +20816,7 @@ async function run(deps) {
       log("::warning::the model submitted a fix without changing any file");
       return 1;
     }
+    await clearReports(workspace, session.attempt.junitGlob);
     const checks = [];
     for (const name of FINAL_CHECKS) {
       const result = await check3(

@@ -642,7 +642,7 @@ Globs (P3.4, `glob.ts`): `**` as a whole segment matches zero or more segments, 
 
 ### 8.6 Behavioral checks (test inventory)
 Static checks can be gamed; behavior is harder to fake. Repos configure a JUnit XML report path (Jest via `jest-junit`, Vitest `--reporter=junit`, pytest `--junitxml`).
-- Baseline: the runner records the inventory when reproducing the failure.
+- Baseline: the runner records the inventory when reproducing the failure. When the failing check isn't `test` (typecheck, lint, build), the runner also runs the configured test command after the reproduction, only for its reports, when a JUnit glob is configured and the install succeeded. Without it, every fix for such a failure opened as a draft (P5.7). Reports matching the glob are deleted before the reproduction and before the final checks, so each set sent is that run's own: a final run that writes none sends none, never the baseline's.
 - After: every baseline test ID still exists, none newly skipped, total count ≥ baseline, previously failing tests now pass, no previously passing test fails.
 - If JUnit isn't configured, behavioral checks are "unavailable": `tests.mode` is forced to `source_only`, the PR opens as draft, and the PR body says so.
 - The PR's own CI run is the final independent check.
@@ -849,7 +849,7 @@ Raised in the 2026-09-27 alignment, to decide in the phase named:
     - A retry is shown as the whole change since the healed commit. A small addition can hide in a large fix that was already approved. Also show the retry's own increment (re-check L1).
     - The secret heuristic refuses some ordinary fixes (`password: z.string()`, `apiKey: config.apiKey`), and the refusal counts against the caps. Measure it on the eval set (Phase 8). If it is common, show such fixes with a warning instead (re-check L3).
     - Lookalike letters (a Cyrillic `а` for a Latin `a`) aren't flagged in the review. Add a confusables check on added identifiers and on import and package names (re-check).
-    - A fix for a non-test failure always opens as a draft. The baseline runs only the failing check (typecheck, lint...), so there is no JUnit report to compare with, and "behavioral checks unavailable" makes it a draft (seen in P5.7). Consider running the configured test command in the baseline too.
+    - Fixed 2026-12-02: a fix for a non-test failure always opened as a draft, because the baseline ran only the failing check. The baseline now runs the tests too (§8.6).
     - Nobody is notified that a fix is waiting (Phase 7).
     - Skipping approval for repositories whose `pipeheal/**` runs provably get no secrets (option B) would need its own decision. Original finding: a fix is pushed to `pipeheal/*` and a pull request opened before any person reads it, so the customer's CI runs model-written code with whatever secrets those runs get. An instruction injected through a CI log could use that. Options: require, and verify, that runs on `pipeheal/**` get no secrets, deploy rights or write token; or require approval in the dashboard before anything is pushed. A built-in check for network, environment and process access would only be best effort. Decide before `HEAL_DISPATCH` is on outside the sandbox.
   - **Checkouts that rewrite line endings** (Windows runners with `autocrlf`, `eol=crlf`, LFS or `ident` filters) never match the replay, so their fixes are refused. Onboarding (P6.2) should require an LF checkout in the healer job.

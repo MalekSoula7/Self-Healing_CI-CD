@@ -1406,3 +1406,12 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
   - That repository accepted a draft PR (no 422).
 - **P5.7 ticked.** Phase 5 is complete; CHECKPOINT 5 next.
 - **Not run:** the second pass (trap-test, missing-secret, a decline). Still to verify by hand: the org audit log filtered on the App's bot.
+
+## 2026-12-02 · Baseline test reports for every failure (the P5.7 draft follow-up)
+
+- **Problem:** in P5.7 every fix for a non-test failure opened as a draft. Step 1 ran only the failing check, so there was no JUnit baseline, and "behavioral checks unavailable" made the PR a draft.
+- **Fix (heal-action):** when the failing check isn't `install` or `test`, a JUnit glob is configured and the install succeeded, step 1 also runs the test command after the reproduction, only for its reports. It gets a third of the remaining time at most, so a slow suite can't use up the attempt.
+- **Security review:** no critical or high findings.
+  - Fixed M1: reports left by an earlier run could have been sent as the final run's. A final run that wrote none would then have passed the comparison with the baseline's copy, and test edits are allowed once behavior counts as available. Reports matching the glob are now deleted before the reproduction and before the final checks; the server refuses a fix whose tests leave no report.
+  - Fixed L1: the time share above.
+- **Gate:** typecheck, lint, format, 2,699 tests.

@@ -87,7 +87,10 @@ interface Gateway {
 }
 
 /** A gateway that answers each poll from a script, and records what the runner sent. */
-function gateway(polls: unknown[], options: { firstSession401?: boolean } = {}): Gateway {
+function gateway(
+  polls: unknown[],
+  options: { firstSession401?: boolean; attempt?: Record<string, unknown> } = {},
+): Gateway {
   const state: Gateway = { steps: [], submissions: [], sessionsAsked: 0, installedAtSession: [] };
   mockServer.use(
     http.get("http://token.actions.test/oidc", ({ request }) => {
@@ -105,7 +108,7 @@ function gateway(polls: unknown[], options: { firstSession401?: boolean } = {}):
         return HttpResponse.json({ error: "session refused" }, { status: 401 });
       }
       return body.oidcToken === "aaa.bbb.ccc" && body.attemptId === ATTEMPT
-        ? HttpResponse.json(session())
+        ? HttpResponse.json(session(options.attempt))
         : HttpResponse.json({ error: "session refused" }, { status: 401 });
     }),
     http.post(`${GATEWAY}/v1/step`, async ({ request }) => {
@@ -230,6 +233,129 @@ describe("run", () => {
 
     expect(await readFile(join(root, "src", "cart.js"), "utf8")).toContain("// formatted");
     expect(JSON.stringify(state.submissions[0])).not.toContain("// formatted");
+  });
+
+  describe("baseline test reports for a failure other than the tests (P5.7)", () => {
+    // The tests leave a report and a line in runs.txt each time they run.
+    const countingTests = [
+      "require('fs').appendFileSync('runs.txt', 'run' + String.fromCharCode(10));",
+      "require('fs').mkdirSync('reports', { recursive: true });",
+      "require('fs').writeFileSync('reports/junit.xml', '<testsuite><testcase name=\"t\"/></testsuite>');",
+      "process.exit(1);",
+    ].join(NL);
+    const typecheckFails = { typecheck: [NODE, "-e", "process.exit(2)"] };
+    // A fresh list each time: the gateway takes its polls off it.
+    const gaveUp = () => [{ status: "done", stepSeq: 1, outcome: "gave_up", reason: "x" }];
+    const runs = async () =>
+      existsSync(join(root, "runs.txt"))
+        ? (await readFile(join(root, "runs.txt"), "utf8")).split(NL).filter(Boolean).length
+        : 0;
+
+    it("runs the tests after reproducing, and sends their reports with the failing check's result", async () => {
+      await writeFile(join(root, "test.js"), countingTests);
+      const state = gateway(gaveUp(), {
+        attempt: {
+          failingCheck: "typecheck",
+          commands: { ...session().attempt.commands, ...typecheckFails },
+        },
+      });
+
+      expect(await runAction()).toBe(0);
+
+      expect(state.steps[0]).toMatchObject({
+        start: {
+          reproduced: true,
+          check: { name: "typecheck", exitCode: 2 },
+          reports: [{ path: "reports/junit.xml" }],
+        },
+      });
+      expect(await runs()).toBe(1);
+    });
+
+    it("never sends an earlier run's reports as the final ones", async () => {
+      // The tests write a report only while the code is broken; after the fix, none.
+      await writeFile(
+        join(root, "test.js"),
+        [
+          "const { total } = require('./src/cart.js');",
+          "const broken = total([{ price: 2 }, { price: 3 }]) !== 5;",
+          "if (broken) {",
+          "  require('fs').mkdirSync('reports', { recursive: true });",
+          "  require('fs').writeFileSync('reports/junit.xml', '<testsuite><testcase name=\"t\"/></testsuite>');",
+          "}",
+          "process.exit(0);",
+        ].join(NL),
+      );
+      const state = gateway(
+        [
+          {
+            status: "ready",
+            stepSeq: 1,
+            toolCalls: [
+              {
+                callId: "s1c1-abcd1234",
+                tool: "apply_edit",
+                path: "src/cart.js",
+                oldStr: "xs.length",
+                newStr: "xs.reduce((sum, x) => sum + x.price, 0)",
+              },
+            ],
+          },
+          { status: "done", stepSeq: 2, outcome: "submit", reason: "sums prices" },
+        ],
+        {
+          attempt: {
+            failingCheck: "typecheck",
+            commands: { ...session().attempt.commands, ...typecheckFails },
+          },
+        },
+      );
+
+      expect(await runAction()).toBe(0);
+
+      expect(state.steps[0]).toMatchObject({ start: { reports: [{ path: "reports/junit.xml" }] } });
+      expect(state.submissions[0]).toMatchObject({ reports: [] });
+    });
+
+    it("runs a failing test check once", async () => {
+      await writeFile(join(root, "test.js"), countingTests);
+      gateway(gaveUp());
+
+      expect(await runAction()).toBe(0);
+      expect(await runs()).toBe(1);
+    });
+
+    it("runs nothing more without a JUnit glob", async () => {
+      await writeFile(join(root, "test.js"), countingTests);
+      const state = gateway(gaveUp(), {
+        attempt: {
+          failingCheck: "typecheck",
+          junitGlob: null,
+          commands: { ...session().attempt.commands, ...typecheckFails },
+        },
+      });
+
+      expect(await runAction()).toBe(0);
+      expect(await runs()).toBe(0);
+      expect(state.steps[0]).toMatchObject({ start: { reports: [] } });
+    });
+
+    it("runs nothing more when the install failed", async () => {
+      await writeFile(join(root, "test.js"), countingTests);
+      gateway(gaveUp(), {
+        attempt: {
+          failingCheck: "typecheck",
+          commands: {
+            ...session().attempt.commands,
+            ...typecheckFails,
+            install: [NODE, "-e", "process.exit(1)"],
+          },
+        },
+      });
+
+      expect(await runAction()).toBe(0);
+      expect(await runs()).toBe(0);
+    });
   });
 
   it("stops at the reproduction when the failure doesn't reproduce", async () => {

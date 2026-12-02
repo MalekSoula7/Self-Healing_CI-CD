@@ -3,7 +3,7 @@
 // keep the session token in memory only; then install, reproduce the failing check, record the
 // baseline test reports, and run the tool loop. On submit: run the full checks and upload the
 // changed files' contents (never a diff: the server recomputes it, P5.1).
-import { lstat, readdir, readFile, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { compileGlob, globMatches } from "@pipeheal/policy/glob";
 import {
@@ -101,31 +101,59 @@ async function check(
   return { name, exitCode: result.exitCode, output: result.output };
 }
 
-/** JUnit reports under the checkout matching the repository's glob (SPEC §8.6), bounded. */
-export async function collectReports(
+/**
+ * Regular files under the checkout matching the repository's JUnit glob, at most `limit`: links
+ * are never followed, and .git and node_modules are skipped.
+ */
+async function reportFiles(
   workspace: Workspace,
   glob: string | null,
-): Promise<Submission["reports"]> {
+  limit: number,
+): Promise<{ path: string; full: string }[]> {
   const compiled = glob === null ? null : compileGlob(glob);
   if (compiled === null) return [];
-  const reports: Submission["reports"] = [];
+  const found: { path: string; full: string }[] = [];
   const walk = async (dir: string, prefix: string, depth: number): Promise<void> => {
-    if (depth > 8 || reports.length >= LIMITS.reports) return;
+    if (depth > 8 || found.length >= limit) return;
     for (const entry of await readdir(dir, { withFileTypes: true })) {
-      if (reports.length >= LIMITS.reports) return;
+      if (found.length >= limit) return;
       if (entry.name === ".git" || entry.name === "node_modules") continue;
       const path = `${prefix}${entry.name}`;
       if (entry.isDirectory()) {
         await walk(join(dir, entry.name), `${path}/`, depth + 1);
       } else if (entry.isFile() && globMatches(compiled, path)) {
-        const full = join(dir, entry.name);
-        if ((await stat(full)).size > LIMITS.reportChars) continue;
-        reports.push({ path, xml: await readFile(full, "utf8") });
+        found.push({ path, full: join(dir, entry.name) });
       }
     }
   };
   await walk(workspace.root, "", 0);
+  return found;
+}
+
+/** JUnit reports under the checkout matching the repository's glob (SPEC §8.6), bounded. */
+export async function collectReports(
+  workspace: Workspace,
+  glob: string | null,
+): Promise<Submission["reports"]> {
+  const reports: Submission["reports"] = [];
+  for (const { path, full } of await reportFiles(workspace, glob, LIMITS.reports)) {
+    if ((await stat(full)).size > LIMITS.reportChars) continue;
+    reports.push({ path, xml: await readFile(full, "utf8") });
+  }
   return reports;
+}
+
+/** Most report files removed before a test run (far more than are ever read). */
+const MAX_CLEARED_REPORTS = 1_000;
+
+/**
+ * Removes the reports a test run is about to write, so that what is collected after it is that
+ * run's own: a run that writes none sends none, never an earlier run's (baseline review M1).
+ */
+export async function clearReports(workspace: Workspace, glob: string | null): Promise<void> {
+  for (const { full } of await reportFiles(workspace, glob, MAX_CLEARED_REPORTS)) {
+    await unlink(full);
+  }
 }
 
 /**
@@ -166,9 +194,22 @@ async function loop(
 
   // Install, then reproduce: a failing install is itself the evidence.
   const install = await check(workspace, commands, "install", timeout());
+  const installed = install === null || install.exitCode === 0;
+  const { failingCheck, junitGlob } = session.attempt;
   let reproduction = install;
-  if ((install === null || install.exitCode === 0) && session.attempt.failingCheck !== "install") {
-    reproduction = await check(workspace, commands, session.attempt.failingCheck, timeout());
+  // Reports already in the checkout (committed, or left by the install) are no baseline.
+  await clearReports(workspace, junitGlob);
+  if (installed && failingCheck !== "install") {
+    reproduction = await check(workspace, commands, failingCheck, timeout());
+  }
+  // For a failure other than the tests, the tests run too, only for their reports: the server
+  // compares them with the tests after the fix (SPEC §8.6). Without a baseline that comparison is
+  // unavailable, and every such fix opened as a draft (P5.7). Their result changes nothing else.
+  if (installed && failingCheck !== "install" && failingCheck !== "test" && junitGlob !== null) {
+    // A share of the time left, so a slow suite can't use up the attempt before the model's
+    // first turn (baseline review L1).
+    const tests = await check(workspace, commands, "test", Math.min(timeout(), remaining() / 3));
+    if (tests !== null) log(`ran the tests for a baseline: exit code ${String(tests.exitCode)}`);
   }
   const start = reproduction ?? {
     name: session.attempt.failingCheck,
@@ -264,6 +305,8 @@ export async function run(deps: RunDeps): Promise<number> {
       log("::warning::the model submitted a fix without changing any file");
       return 1;
     }
+    // The reports sent are the final test run's own, never ones a run before it left.
+    await clearReports(workspace, session.attempt.junitGlob);
     const checks: CheckResult[] = [];
     for (const name of FINAL_CHECKS) {
       const result = await check(
