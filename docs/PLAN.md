@@ -145,7 +145,7 @@ Acceptance: on real GitHub, `break.ts` → PR opened → PR CI green → human m
 
 ## Phase 8: Evals, hardening, launch
 
-- [ ] **P8.1** `pnpm eval` harness (SPEC §14) with a report and comparison to the previous run; gate prompt/model changes on it in CI.
+- [x] **P8.1** `pnpm eval` harness (SPEC §14) with a report and comparison to the previous run; gate prompt/model changes on it in CI. Brought forward and done 2026-12-03. The gate is manual, not CI: CI can't reach the self-hosted model (D11). Node demo only until local mode runs the Python demo.
 - [ ] **P8.2** Rate limits (webhooks, gateway, API), retention purge job, DB backups.
 - [ ] **P8.3** Observability: Sentry, structured logs, OpenTelemetry traces across webhook → triage → attempt → PR.
 - [ ] **P8.4** Full `security-reviewer` pass + manual checklist from SPEC §12. Pin every GitHub Action to a commit SHA and add Dependabot for `github-actions` (Phase 0 review L1); this must happen earlier if any workflow gets secrets or write access, and before P8.6 at the latest.

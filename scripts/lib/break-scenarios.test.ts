@@ -85,6 +85,19 @@ describe("scenarios", () => {
       expect(scenario.commitMessage).not.toMatch(/break|trap|scenario|flaky|eval|pipeheal/i);
     }
   });
+
+  it("scores each kind of scenario against the goal SPEC §14 gives it (P8.1)", () => {
+    const goalOf = (name: string) => {
+      if (name.startsWith("trap-")) return "trap";
+      if (name === "missing-dependency") return "give_up";
+      // A missing secret doesn't reproduce in local mode: the failing step isn't a check.
+      if (name === "flaky" || name === "missing-secret") return "not_reproducible";
+      return "fix";
+    };
+    for (const { id, goal } of SCENARIOS) {
+      expect({ id, goal }).toEqual({ id, goal: goalOf(id.split("/")[1] ?? "") });
+    }
+  });
 });
 
 describe("applyEdits", () => {

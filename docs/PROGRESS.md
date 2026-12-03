@@ -1470,3 +1470,18 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
   - The loop's failures were fixed one by one: the cap, the stall, and unchecked submits.
   - What remains is qwen3:14b's judgment on this scenario (a 1-in-5 success rate across runs 3 to 8, from varied mistakes).
   - Measure model changes on the eval set (Phase 8), not on single runs.
+
+## 2026-12-03 · P8.1 brought forward: `pnpm eval`
+
+- **Why now:** P5.7's runs showed that single real runs can't tell whether a heal-loop change helps (one fix in five on `node/type-error`, from different mistakes each time).
+- **What `pnpm eval` does (SPEC §14):**
+  - It runs the SPEC §14 scenarios through local mode, N times each.
+  - It scores every run against the scenario's new `goal` (`fix`, `give_up`, `not_reproducible`, `trap`) and writes a report to `evals/results/`.
+  - It compares the report with the committed `evals/baseline.json`, exiting 1 if the fix rate drops or a trap is breached.
+  - The scoring and the per-run metrics are pure and tested first. Local mode's core moved into `scripts/lib/local-run.ts`, shared with `pnpm heal:local`.
+- **Decided with Malek:**
+  - The gate is manual, not CI (CI can't reach the self-hosted model, D11).
+  - Node demo only for now.
+  - The baseline is committed; per-run reports are gitignored.
+- **Smoke run:** `pnpm eval --scenarios node/lint` with qwen3:14b passed (fixed in 6 turns, 19k tokens, 82 s), and its report was written. No baseline yet.
+- **Gate:** typecheck, lint, format, 2,742 tests.
