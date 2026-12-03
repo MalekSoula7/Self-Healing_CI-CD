@@ -198,6 +198,10 @@ function feedback(violations: z.infer<typeof policySchema>["violations"]): strin
 }
 
 /** An edit refused before it ran (P5.7): not run, and why, in the server's own feedback tag. */
+/** After a refused test edit: the tests are the spec, so the source must meet them (P5.7). */
+export const TESTS_HINT =
+  "Test files can't change: make the source code satisfy the tests as they are.";
+
 function refusalContent(refusal: RefusedCall): string {
   const rule = oneLineUntrusted(refusal.ruleId, 100);
   const detail = oneLineUntrusted(refusal.message, BRIEF_SHARES.feedbackDetail);
@@ -206,7 +210,7 @@ function refusalContent(refusal: RefusedCall): string {
     `
 <policy_feedback>
 PipeHeal refused this edit before it ran; nothing changed. Reach the goal another way, within the rules:
-[${rule}] ${detail}
+[${rule}] ${detail}${refusal.ruleId === "tests.mode" ? `\n${TESTS_HINT}` : ""}
 </policy_feedback>`
   );
 }

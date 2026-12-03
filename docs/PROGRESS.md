@@ -1451,3 +1451,13 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
   - The server refused the fix: typecheck, lint and tests failed. The test comparison ran (10-test baseline).
 - **Changed (SPEC §7.3):** `submit_fix` counts only when the failing check passed in a run after the last edit that applied, if the repository has a command for it. Otherwise the model is told to run it first, with the same single retry, and a second unchecked submit stops the attempt.
 - **Gate:** typecheck, lint, format, 2,718 tests (two tests timed out at 5 s under load and pass on a rerun).
+
+## 2026-12-03 · The tests must pass too before a submit counts; a hint after a refused test edit
+
+- **Run 7** (`node/type-error`): the loop worked. The model ran typecheck, fixed what it showed, and submitted once typecheck passed.
+  - But its fix kept the new name and broke the tests it may not change.
+  - The server rejected it: "the test check failed after the fix". The only valid fix was to rename back.
+- **Changed (SPEC §7.3):**
+  - A submit counts only when the failing check and the configured tests each passed after the last edit.
+  - A refused test edit adds a hint to its feedback, in the next turn's context and in the in-turn nudge: "Test files can't change: make the source code satisfy the tests as they are."
+- **Gate:** typecheck, lint, format, 2,720 tests.

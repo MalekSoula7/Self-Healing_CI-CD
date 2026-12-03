@@ -513,7 +513,7 @@ describe("buildHealMessages", () => {
         "read_file",
       ]);
       expect(messages[3]?.content).toBe(
-        '<tool_output ok="false">\nNot run.\n</tool_output>\n<policy_feedback>\nPipeHeal refused this edit before it ran; nothing changed. Reach the goal another way, within the rules:\n[tests.mode] test/a.test.ts is a test file\n</policy_feedback>',
+        '<tool_output ok="false">\nNot run.\n</tool_output>\n<policy_feedback>\nPipeHeal refused this edit before it ran; nothing changed. Reach the goal another way, within the rules:\n[tests.mode] test/a.test.ts is a test file\nTest files can\'t change: make the source code satisfy the tests as they are.\n</policy_feedback>',
       );
     });
 
@@ -756,6 +756,8 @@ describe("stopReason", () => {
     });
 
     expect(messages[2]?.tool_calls?.[0]?.function.arguments).toEqual({ path: path.slice(0, 300) });
+    // The hint about tests is only for a refused test edit.
+    expect(messages[3]?.content).not.toContain("Test files can't change");
   });
 });
 

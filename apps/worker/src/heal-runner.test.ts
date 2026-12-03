@@ -232,6 +232,52 @@ describe("healTurnRunner", () => {
       });
     });
 
+    describe("for a failure other than the tests, the tests must pass too", () => {
+      const typecheckBrief: HealInputs = {
+        brief: {
+          ...BRIEF,
+          failingCheck: "typecheck",
+          commands: { typecheck: ["pnpm", "typecheck"], test: ["pnpm", "test"] },
+        },
+        policy,
+        trustedPolicy: policy,
+        startedAt: STARTED,
+      };
+      const ran = (stepSeq: number, name: string, ok: boolean) => [
+        stored("TOOL_CALL", stepSeq, {
+          callId: `s${String(stepSeq)}c1-cccccccc`,
+          tool: "run_check",
+          name,
+        }),
+        stored("TOOL_RESULT", stepSeq + 1, {
+          callId: `s${String(stepSeq)}c1-cccccccc`,
+          ok,
+          output: ok ? "ok" : "failed",
+        }),
+      ];
+
+      it("isn't accepted with only the failing check passing", async () => {
+        const { requests, next } = setup(
+          [answer({ tool_calls: [submitFix] }), answer({ tool_calls: [runCheck] })],
+          typecheckBrief,
+        );
+
+        await next([START, ...EDITED, ...ran(2, "typecheck", true), ...ran(3, "test", false)]);
+
+        expect(requests[1]?.messages.at(-1)?.content).toContain(
+          "Run the typecheck and test checks after your last edit and see them pass",
+        );
+      });
+
+      it("is accepted once both passed after the last edit", async () => {
+        const { next } = setup([answer({ tool_calls: [submitFix] })], typecheckBrief);
+
+        expect(
+          await next([START, ...EDITED, ...ran(2, "test", true), ...ran(3, "typecheck", true)]),
+        ).toMatchObject({ done: "submit" });
+      });
+    });
+
     it("is accepted when the repository has no command for the failing check", async () => {
       const { next } = setup([answer({ tool_calls: [submitFix] })], {
         brief: { ...BRIEF, commands: {} },
@@ -357,6 +403,7 @@ describe("healTurnRunner", () => {
     const nudge = requests[1]?.messages.at(-1)?.content ?? "";
     expect(nudge).toContain("[tests.mode] test/cart.test.ts is a test file");
     expect(nudge).toContain("Nothing was run");
+    expect(nudge).toContain("Test files can't change: make the source code satisfy the tests");
   });
 
   it("stops when the model keeps editing a path the policy forbids", async () => {

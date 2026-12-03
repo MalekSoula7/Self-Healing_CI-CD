@@ -12,6 +12,7 @@ import {
   healRuleLines,
   readToolCalls,
   oneLineUntrusted,
+  TESTS_HINT,
   refusedEdits,
   type RefusedEdit,
   renderRecentChanges,
@@ -54,6 +55,7 @@ function refusalNudge(refused: readonly RefusedEdit[]): string {
   return [
     "PipeHeal refused these edits before they ran. Nothing was run from that answer, so there is nothing to undo:",
     ...lines,
+    ...(refused.some((entry) => entry.ruleId === "tests.mode") ? [TESTS_HINT] : []),
     `Fix the failure without them: change the source code the failing check tests. ${NUDGE}`,
   ].join(String.fromCharCode(10));
 }
@@ -107,8 +109,20 @@ export function checkEdits(
 const field = (text: string) => (text.length <= 1_200 ? text : `${text.slice(0, 1_197)}...`);
 
 /** Why a submit_fix isn't accepted yet, and what to do instead. `check` is PipeHeal's own name. */
-function uncheckedNudge(check: string): string {
-  return `Run the ${check} check after your last edit and see it pass before calling submit_fix: PipeHeal doesn't accept a fix it hasn't seen checked. ${NUDGE}`;
+function uncheckedNudge(checks: readonly string[]): string {
+  const names = checks.join(" and ");
+  return `Run the ${names} check${checks.length === 1 ? "" : "s"} after your last edit and see ${checks.length === 1 ? "it" : "them"} pass before calling submit_fix: PipeHeal doesn't accept a fix it hasn't seen checked. ${NUDGE}`;
+}
+
+/**
+ * The checks a fix must pass after the last edit before a submit counts: the failing one, and the
+ * tests too when they are configured (P5.7: a fix passed typecheck and broke the tests the model
+ * may not change). Only checks the repository has a command for.
+ */
+export function requiredChecks(brief: Pick<HealBrief, "commands" | "failingCheck">): string[] {
+  return [...new Set([brief.failingCheck, "test"])].filter(
+    (check) => brief.commands[check] !== undefined,
+  );
 }
 
 /**
@@ -278,10 +292,10 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
         const refused = read.kind === "calls" ? refusedEdits(read.calls, policy) : [];
         // A fix is submitted only once the failing check passed after the last edit (P5.7: the
         // model claimed checks it never ran). The server validates the fix whatever this says.
+        const required = requiredChecks(brief);
         const unchecked =
           read.kind === "submit" &&
-          brief.commands[brief.failingCheck] !== undefined &&
-          !checkedSinceLastEdit(timeline, brief.failingCheck);
+          required.some((check) => !checkedSinceLastEdit(timeline, check));
         const result = ((): TurnResult | null => {
           switch (read.kind) {
             case "calls": {
@@ -349,7 +363,7 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
               refused.length > 0
                 ? refusalNudge(refused)
                 : unchecked
-                  ? uncheckedNudge(brief.failingCheck)
+                  ? uncheckedNudge(required)
                   : read.kind === "invalid"
                     ? `PipeHeal refused that call (${read.reason}). ${NUDGE}`
                     : cutOff
