@@ -1415,3 +1415,13 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
   - Fixed M1: reports left by an earlier run could have been sent as the final run's. A final run that wrote none would then have passed the comparison with the baseline's copy, and test edits are allowed once behavior counts as available. Reports matching the glob are now deleted before the reproduction and before the final checks; the server refuses a fix whose tests leave no report.
   - Fixed L1: the time share above.
 - **Gate:** typecheck, lint, format, 2,699 tests.
+
+## 2026-12-03 · Probe of the "didn't call a tool" turns; the thinking-off retry reverted
+
+- **Run 4** (`node/type-error`, after the baseline fix): the baseline recorded 10 tests. The first turn again thought past the 4,096-token cap, and the retry with thinking off returned no usable call.
+- **Probe** (a one-off script outside the repo): replayed the failed turn's real prompt against Ollama, with the same options and the same message rewriting as the worker.
+  - The first turn with thinking, 10 times: always `done_reason=stop`, 412 to 544 tokens of thinking, 14 to 18 s, sensible edits.
+  - The runner's retry with thinking off, 2 times: an immediate `submit_fix` claiming the typecheck passed, with no edit made.
+  - The real runs had thought 2,000 to 4,096+ tokens on the same prompt. Ollama was restarted in between; its server settings are the likely difference (not visible from here).
+- **Changed:** the retry after a cut-off answer keeps thinking on, and its nudge asks for short reasoning. The cut-off detection and logging stay.
+- **Gate:** typecheck, lint, format, 2,699 tests.

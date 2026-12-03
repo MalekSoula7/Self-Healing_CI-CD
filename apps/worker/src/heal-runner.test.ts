@@ -182,7 +182,7 @@ describe("healTurnRunner", () => {
     expect(requests[1]?.messages.at(-1)?.content).toMatch(/calling exactly one of the tools/);
   });
 
-  it("asks again without thinking when the answer ran out of room before a call (P5.7)", async () => {
+  it("tells the model it ran out of room, and keeps thinking on (P5.7)", async () => {
     const cutOff = { ...answer({ content: "" }, 4_096), done_reason: "length" };
     const { requests, next } = setup([
       cutOff,
@@ -196,8 +196,10 @@ describe("healTurnRunner", () => {
       model: { outputTokens: 4_136 },
     });
     expect(requests[0]?.think).toBe(true);
-    expect(requests[1]?.think).toBe(false);
+    // Without thinking, qwen3 claimed a finished fix at once (P5.7 probe).
+    expect(requests[1]?.think).toBe(true);
     expect(requests[1]?.messages.at(-1)?.content).toMatch(/ran out of room/);
+    expect(requests[1]?.messages.at(-1)?.content).toMatch(/reasoning short/);
     expect(requests[1]?.messages.at(-1)?.content).toMatch(/calling exactly one of the tools/);
   });
 
