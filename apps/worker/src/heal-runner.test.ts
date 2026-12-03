@@ -237,10 +237,38 @@ describe("healTurnRunner", () => {
     expect(requests[1]?.messages.at(-1)?.content).toContain("read_file: lines");
   });
 
-  it("refuses an edit to a test before it runs, and takes the source edit that follows", async () => {
+  it("runs the rest of an answer, and refuses only its forbidden edit (P5.7)", async () => {
+    const testEdit = call("apply_edit", { path: "test/cart.test.ts", old_str: "a", new_str: "b" });
+    const sourceEdit = call("apply_edit", { path: "src/cart.ts", old_str: "a", new_str: "b" });
+    const { requests, next } = setup([
+      answer({ tool_calls: [call("read_file", { path: "src/cart.ts" }), testEdit, sourceEdit] }),
+    ]);
+
+    const result = await next([START]);
+
+    // One model call: no rethink inside the turn.
+    expect(requests).toHaveLength(1);
+    expect(result).toMatchObject({
+      toolCalls: [
+        { tool: "read_file", path: "src/cart.ts" },
+        { tool: "apply_edit", path: "src/cart.ts" },
+      ],
+      refused: [
+        {
+          kind: "refused",
+          tool: "apply_edit",
+          path: "test/cart.test.ts",
+          ruleId: "tests.mode",
+          message: expect.stringContaining("test file") as string,
+        },
+      ],
+    });
+  });
+
+  it("asks again within the turn when every edit of the answer is forbidden", async () => {
     const testEdit = call("apply_edit", { path: "test/cart.test.ts", old_str: "a", new_str: "b" });
     const { requests, next } = setup([
-      answer({ tool_calls: [call("read_file", { path: "src/cart.ts" }), testEdit] }),
+      answer({ tool_calls: [testEdit] }),
       answer({
         tool_calls: [call("apply_edit", { path: "src/cart.ts", old_str: "a", new_str: "b" })],
       }),

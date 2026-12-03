@@ -41,6 +41,7 @@ const info = z.union([
     check: z.object({ name: z.string() }),
   }),
   z.object({ kind: z.literal("submission"), files: z.number().int() }),
+  z.object({ kind: z.literal("refused"), path: z.string(), ruleId: z.string() }),
 ]);
 
 export interface TimelineCall {
@@ -71,6 +72,11 @@ function note(payload: unknown): string | null {
   if (parsed.data.kind === "submission") {
     const { files } = parsed.data;
     return `The fix was submitted: ${String(files)} file${files === 1 ? "" : "s"}.`;
+  }
+  if (parsed.data.kind === "refused") {
+    // Rendered as text by the page; the path is the model's, the rule ID PipeHeal's.
+    const { path, ruleId } = parsed.data;
+    return `PipeHeal refused an edit to ${path} before it ran (${ruleId}); the rest of the step ran.`;
   }
   const { reproduced, check } = parsed.data;
   return `The failing ${check.name} check was ${reproduced ? "reproduced" : "not reproduced"}.`;

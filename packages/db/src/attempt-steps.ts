@@ -5,6 +5,7 @@
 // Used through the system scope (`forSystem(...).attempts`), so every query is org-scoped.
 import {
   LIMITS,
+  refusedCallSchema,
   stepRequestSchema,
   submissionSchema,
   toolCallSchema,
@@ -92,6 +93,8 @@ const turnSchema = z.union([
     toolCalls: toolCallsSchema,
     model: modelCallSchema,
     policyChecks: policyChecksSchema.optional(),
+    /** Edits of the same answer refused by their path before they reached the runner (P5.7). */
+    refused: z.array(refusedCallSchema).max(LIMITS.toolCallsPerStep).optional(),
   }),
   z.strictObject({
     done: z.enum(["submit", "gave_up", "stopped"]),
@@ -542,6 +545,9 @@ export function attemptSteps(db: Db, orgId: string, actor: Actor) {
             data = { status: "DONE", outcome: ending.outcome, reason: ending.reason };
           } else if ("toolCalls" in turn) {
             for (const call of turn.toolCalls) events.push({ type: "TOOL_CALL", payload: call });
+            // After the calls that run: the model's context answers them first (agent-core).
+            for (const refused of turn.refused ?? [])
+              events.push({ type: "INFO", payload: refused });
             data = { status: "READY", toolCalls: turn.toolCalls };
           } else {
             ending = { outcome: turn.done, reason: turn.reason };

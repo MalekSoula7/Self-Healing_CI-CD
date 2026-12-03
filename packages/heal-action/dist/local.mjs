@@ -20021,6 +20021,13 @@ var toolCallSchema = external_exports.discriminatedUnion("tool", [
     suggestedNextStep: text(4e3)
   })
 ]);
+var refusedCallSchema = external_exports.strictObject({
+  kind: external_exports.literal("refused"),
+  tool: external_exports.enum(["apply_edit", "write_file"]),
+  path: repoPath,
+  ruleId: external_exports.string().min(1).max(100),
+  message: external_exports.string().min(1).max(1e3)
+});
 var checkResultSchema = external_exports.strictObject({
   name: checkNameSchema,
   /** null when the command was killed (timeout) or isn't configured. */

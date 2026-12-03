@@ -10,7 +10,7 @@ import {
   parseUnifiedDiff,
   type EffectivePolicy,
 } from "@pipeheal/policy";
-import { toolCallSchema } from "@pipeheal/shared/protocol";
+import { refusedCallSchema, toolCallSchema, type RefusedCall } from "@pipeheal/shared/protocol";
 import { z } from "zod";
 import { estimateTokens } from "../changes";
 import { FROM_PROTOCOL } from "./tools";
@@ -197,6 +197,20 @@ function feedback(violations: z.infer<typeof policySchema>["violations"]): strin
   return `\n<policy_feedback>\nThe changes so far break these rules. Undo or change them:\n${lines.join("\n")}\n</policy_feedback>`;
 }
 
+/** An edit refused before it ran (P5.7): not run, and why, in the server's own feedback tag. */
+function refusalContent(refusal: RefusedCall): string {
+  const rule = oneLineUntrusted(refusal.ruleId, 100);
+  const detail = oneLineUntrusted(refusal.message, BRIEF_SHARES.feedbackDetail);
+  return (
+    wrap("tool_output", { ok: "false" }, "Not run.") +
+    `
+<policy_feedback>
+PipeHeal refused this edit before it ran; nothing changed. Reach the goal another way, within the rules:
+[${rule}] ${detail}
+</policy_feedback>`
+  );
+}
+
 function size(message: HealMessage): number {
   // A few tokens of framing per message, plus the calls' arguments.
   return (
@@ -250,6 +264,8 @@ export function buildHealMessages(input: HealMessagesInput): {
   const toolParts = new Map<HealMessage, ToolParts>();
   const byCall = new Map<string, HealMessage>();
   const assistants: HealMessage[] = [];
+  /** Refused calls already placed first in an assistant's calls, so their results line up. */
+  const refusedIn = new Map<HealMessage, number>();
   let assistant: HealMessage | null = null;
 
   for (const event of input.history) {
@@ -300,7 +316,34 @@ export function buildHealMessages(input: HealMessagesInput): {
       toolParts.set(message, parts);
       byCall.set(result.data.callId, message);
       messages.push(message);
-    } else if (event.type === "POLICY_CHECK") {
+    } else if (event.type === "INFO") {
+      // An edit of this answer that the server refused (stored after the calls that ran): shown
+      // as the model asked for it, answered before the results of the calls that ran.
+      const refusal = refusedCallSchema.safeParse(event.payload);
+      if (!refusal.success) continue;
+      if (assistant === null) {
+        assistant = { role: "assistant", content: "" };
+        assistants.push(assistant);
+        messages.push(assistant);
+      }
+      const at = refusedIn.get(assistant) ?? 0;
+      const calls = [...(assistant.tool_calls ?? [])];
+      calls.splice(at, 0, {
+        function: {
+          name: refusal.data.tool,
+          // Bounded: a refusal can't be shortened later to fit the context (review L2).
+          arguments: { path: neutralizeUntrusted(refusal.data.path.slice(0, 300)) },
+        },
+      });
+      assistant.tool_calls = calls;
+      refusedIn.set(assistant, at + 1);
+      messages.push({
+        role: "tool",
+        tool_name: refusal.data.tool,
+        content: refusalContent(refusal.data),
+      });
+    } else {
+      // POLICY_CHECK, the last event type.
       const check = policySchema.safeParse(event.payload);
       const message = check.success ? byCall.get(check.data.callId) : undefined;
       const parts = message === undefined ? undefined : toolParts.get(message);
@@ -342,14 +385,22 @@ export interface StopInput {
  * again only for a violation not seen before: every edit returns the cumulative diff, so one bad
  * edit would otherwise count again with each later edit (review M4).
  */
+/** Edits refused before they ran, after which the loop stops. */
+export const MAX_REFUSALS = 3;
+
 export function stopReason(input: StopInput): string | null {
   let tokens = 0;
   const seen = new Set<string>();
   const breaches = new Map<string, number>();
+  // Each edit refused before it ran counts, repeats included: a model that keeps proposing one
+  // alongside allowed calls would otherwise only meet the iteration cap (P5.7 review L1).
+  let refusals = 0;
   for (const event of input.history) {
     if (event.type === "MODEL_CALL") {
       const model = modelSchema.safeParse(event.payload);
       if (model.success) tokens += model.data.inputTokens + model.data.outputTokens;
+    } else if (event.type === "INFO") {
+      if (refusedCallSchema.safeParse(event.payload).success) refusals += 1;
     } else if (event.type === "POLICY_CHECK") {
       const check = policySchema.safeParse(event.payload);
       if (!check.success) continue;
@@ -367,6 +418,7 @@ export function stopReason(input: StopInput): string | null {
   for (const [ruleId, count] of breaches) {
     if (count >= 3) return `the same rule was violated 3 times: ${ruleId}`;
   }
+  if (refusals >= MAX_REFUSALS) return "the model kept editing paths the policy forbids";
   return null;
 }
 

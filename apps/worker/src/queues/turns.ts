@@ -5,7 +5,7 @@
 import { randomBytes } from "node:crypto";
 import type { AgentEvent, SystemScope, TurnInput } from "@pipeheal/db";
 import type { Logger } from "@pipeheal/shared/logger";
-import { LIMITS, toolCallSchema } from "@pipeheal/shared/protocol";
+import { LIMITS, toolCallSchema, type RefusedCall } from "@pipeheal/shared/protocol";
 import { Queue, UnrecoverableError, Worker } from "bullmq";
 import type { Redis } from "ioredis";
 import { ZodError, z } from "zod";
@@ -37,7 +37,12 @@ export interface PolicyCheck {
 
 export type TurnResult = (
   | /** Tool calls as the model wrote them, without IDs: validated here, never trusted. */
-    { toolCalls: unknown[]; model: ModelCallSummary }
+    {
+      toolCalls: unknown[];
+      model: ModelCallSummary;
+      /** Edits of the same answer refused by their path before they ran (P5.7). */
+      refused?: RefusedCall[];
+    }
   | {
       done: "submit" | "gave_up" | "stopped";
       reason: string;
@@ -169,6 +174,9 @@ export async function processTurnJob(job: QueueJob, deps: TurnsDeps): Promise<vo
   await store({
     toolCalls: calls.data,
     model: result.model,
+    ...(result.refused === undefined || result.refused.length === 0
+      ? {}
+      : { refused: result.refused }),
     ...checksOf(result),
   });
   log.info({ toolCalls: calls.data.length }, "turn ready");

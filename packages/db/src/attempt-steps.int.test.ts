@@ -93,6 +93,8 @@ async function running(options: { maxIterations?: number } = {}) {
         now: new Date(),
         maxIterations: options.maxIterations ?? 10,
       }),
+    turn: (stepSeq: number, input: Parameters<typeof steps.completeTurn>[2]) =>
+      steps.completeTurn(attempt.id, stepSeq, input),
     calls: (stepSeq: number, ids: string[]) =>
       steps.completeTurn(attempt.id, stepSeq, {
         toolCalls: ids.map((callId) => ({ callId, tool: "list_files" as const, path: "." })),
@@ -300,6 +302,57 @@ describe("completeTurn", () => {
 
     expect(step).toMatchObject({ status: "DONE", outcome: "stopped", toolCalls: null });
     expect(await loop.attempt()).toMatchObject({ status: "FAILED", iterations: 0 });
+  });
+
+  it("stores the edits refused before they ran after the calls that run (P5.7)", async () => {
+    const loop = await running();
+    await loop.accept(start());
+    const refused = {
+      kind: "refused" as const,
+      tool: "apply_edit" as const,
+      path: "test/cart.test.ts",
+      ruleId: "tests.mode",
+      message: "test/cart.test.ts is a test file",
+    };
+
+    const step = await loop.turn(1, {
+      toolCalls: [{ callId: "c1", tool: "list_files", path: "." }],
+      model: MODEL,
+      refused: [refused],
+    });
+
+    // The runner gets only the calls that run.
+    expect(step).toMatchObject({ status: "READY", toolCalls: [{ callId: "c1" }] });
+    const history = await loop.history();
+    expect(history.map((event) => event.type)).toEqual(["INFO", "MODEL_CALL", "TOOL_CALL", "INFO"]);
+    expect(history.at(-1)?.payload).toEqual(refused);
+  });
+
+  it.each([
+    ["a tool that isn't an edit", { tool: "read_file" }],
+    ["a path out of the repository", { path: "../secret" }],
+    ["an unknown field", { extra: true }],
+  ])("refuses a refused call with %s", async (_name, change) => {
+    const loop = await running();
+    await loop.accept(start());
+
+    await expect(
+      loop.turn(1, {
+        toolCalls: [{ callId: "c1", tool: "list_files", path: "." }],
+        model: MODEL,
+        refused: [
+          {
+            kind: "refused",
+            tool: "apply_edit",
+            path: "test/a.ts",
+            ruleId: "tests.mode",
+            message: "x",
+            ...change,
+          } as never,
+        ],
+      }),
+    ).rejects.toThrow();
+    await expect(loop.step(1)).resolves.toMatchObject({ status: "PENDING" });
   });
 
   it("refuses tool calls the protocol doesn't allow", async () => {

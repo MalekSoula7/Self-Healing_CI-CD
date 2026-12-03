@@ -1425,3 +1425,20 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
   - The real runs had thought 2,000 to 4,096+ tokens on the same prompt. Ollama was restarted in between; its server settings are the likely difference (not visible from here).
 - **Changed:** the retry after a cut-off answer keeps thinking on, and its nudge asks for short reasoning. The cut-off detection and logging stay.
 - **Gate:** typecheck, lint, format, 2,699 tests.
+
+## 2026-12-03 · Refuse only the forbidden edit, not the whole answer
+
+- **Cause of the "didn't call a tool" turns**, found by replaying the worker's own `healTurnRunner` on the failed turn 6 times:
+  - The first answer (about 450 tokens) always proposes the right source edit plus an edit to the test file.
+  - The runner refused the whole answer and asked again within the turn. That second answer has to rethink the plan: 1,199 to 2,290 tokens in the replays, past the 4,096-token cap in 3 of 5 production runs.
+  - Production totals of about 450 + 4,096 tokens match this exactly.
+- **Changed (SPEC §7.3):**
+  - Only edits the policy forbids by path are refused; the rest of the answer runs.
+  - Each refusal is stored as an `INFO` event (`kind: "refused"`) and never reaches the runner or a submission.
+  - The model's next turn shows the refused call answered "not run", with the reason in `<policy_feedback>`. The dashboard notes it.
+  - Only an answer whose every call is forbidden is asked again within the turn.
+- **Security review:** no critical or high findings. Fixed:
+  - L1: 3 refusals stop the loop ("the model kept editing paths the policy forbids"), since they don't count as policy breaches.
+  - L2: the path shown in a refusal is capped at 300 characters.
+  - M1 can't happen today: a malformed path such as `./src/a.ts` is refused as an invalid call before any split. A guard keeps the old nudge if a refusal ever couldn't be stored.
+- **Gate:** typecheck, lint, format, 2,712 tests (a `packages/policy` property test timed out once under load and passes on a rerun).

@@ -194,6 +194,20 @@ export const toolCallSchema = z.discriminatedUnion("tool", [
 export type ToolCall = z.infer<typeof toolCallSchema>;
 export type ToolName = ToolCall["tool"];
 
+/**
+ * An edit the server refused before it reached the runner, because the policy forbids its path
+ * (P5.7). Stored as an INFO event of the turn that asked for it; the other calls of that turn
+ * still run. Never sent to the runner, so never one of the edits a submission is rebuilt from.
+ */
+export const refusedCallSchema = z.strictObject({
+  kind: z.literal("refused"),
+  tool: z.enum(["apply_edit", "write_file"]),
+  path: repoPath,
+  ruleId: z.string().min(1).max(100),
+  message: z.string().min(1).max(1_000),
+});
+export type RefusedCall = z.infer<typeof refusedCallSchema>;
+
 // --- Steps (D15) --------------------------------------------------------------------------------
 
 const checkResultSchema = z.strictObject({

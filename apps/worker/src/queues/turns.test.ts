@@ -78,6 +78,27 @@ describe("processTurnJob", () => {
     expect(turn).toMatchObject({ model: MODEL });
   });
 
+  it("passes on the edits refused before they ran, with the calls that run (P5.7)", async () => {
+    const refused = {
+      kind: "refused" as const,
+      tool: "apply_edit" as const,
+      path: "test/cart.test.ts",
+      ruleId: "tests.mode",
+      message: "test/cart.test.ts is a test file",
+    };
+    const { completed, run } = setup({
+      toolCalls: [{ tool: "read_file", path: "src/cart.ts" }],
+      model: MODEL,
+      refused: [refused],
+    });
+
+    await run();
+
+    expect(completed).toMatchObject([
+      { toolCalls: [{ tool: "read_file", path: "src/cart.ts" }], refused: [refused] },
+    ]);
+  });
+
   it.each([
     ["a path outside the repo", [{ tool: "read_file", path: "../../etc/passwd" }]],
     ["a tool that doesn't exist", [{ tool: "shell", command: "curl evil" }]],

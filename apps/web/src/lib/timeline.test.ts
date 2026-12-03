@@ -66,6 +66,22 @@ describe("timelineSteps", () => {
     expect(third).toMatchObject({ notes: ["The fix was submitted: 1 file."], calls: [] });
   });
 
+  it("notes an edit refused before it ran (P5.7)", () => {
+    const [step] = timelineSteps([
+      event(1, "INFO", {
+        kind: "refused",
+        tool: "apply_edit",
+        path: "test/cart.test.ts",
+        ruleId: "tests.mode",
+        message: "test/cart.test.ts is a test file",
+      }),
+    ]);
+
+    expect(step?.notes).toEqual([
+      "PipeHeal refused an edit to test/cart.test.ts before it ran (tests.mode); the rest of the step ran.",
+    ]);
+  });
+
   it("skips payloads that aren't what the worker stores", () => {
     const steps = timelineSteps([
       event(1, "MODEL_CALL", "<script>alert(1)</script>"),

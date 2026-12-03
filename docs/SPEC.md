@@ -465,6 +465,8 @@ Stop when any of: `submit_fix` accepted; `give_up`; iteration cap; token or cost
 - Every status change is compare-and-set on `RUNNING`, so a contested session is never overwritten. A turn completes once, and tool-call IDs carry a random part per turn.
 - Tool output is redacted and cut to the protocol's limit, and the step 1 file tree is bounded (2,000 paths, 200 KB) and redacted, all before anything is stored.
 - Model turns run on the `turns` queue (3 attempts with backoff, one at a time). Until P4.4 they are behind `TurnRunner`, whose stub stops every attempt.
+- **Edits refused before they run.** An edit to a path the policy forbids by path alone (`.github/`, secrets, denied paths, test files under `source_only`) never reaches the runner. The rest of the answer runs, and the refused edit is stored as an `INFO` event (`kind: "refused"`, its tool, path, rule and message). The model's next turn shows it as the model asked for it, answered "not run" with the reason in `<policy_feedback>`. Only an answer whose every call is forbidden is asked again within the turn, once. Re-asking for a whole answer made qwen3 rethink past its answer cap (P5.7). The full policy still checks every edit that runs, and the submission.
+- **An answer cut off at the cap** (`done_reason: "length"`) without a usable call gets one retry that says so and asks for short reasoning. Thinking stays on: without it, qwen3 answered `submit_fix` at once, claiming checks it never ran (P5.7 probe).
 
 ### 7.4 System prompt skeleton (lives in `packages/agent-core/prompts`, versioned)
 

@@ -22,7 +22,13 @@ import {
 import { forSystem, recentChangesRecordSchema, retryFeedbackSchema, type Db } from "@pipeheal/db";
 import { effectivePolicy, type EffectivePolicy } from "@pipeheal/policy";
 import type { Logger } from "@pipeheal/shared/logger";
-import { LIMITS, attemptCommandsSchema, toolCallSchema } from "@pipeheal/shared/protocol";
+import {
+  LIMITS,
+  attemptCommandsSchema,
+  refusedCallSchema,
+  toolCallSchema,
+  type RefusedCall,
+} from "@pipeheal/shared/protocol";
 import type { OllamaChatResponse, OllamaClient, OllamaMessage } from "./ollama";
 import type { ModelCallSummary, PolicyCheck, TurnResult, TurnRunner } from "./queues/turns";
 
@@ -97,6 +103,35 @@ export function checkEdits(
 
 /** One field of the model's final answer, within its share of the stored reason. */
 const field = (text: string) => (text.length <= 1_200 ? text : `${text.slice(0, 1_197)}...`);
+
+/** An answer's calls, split into those that run and the edits the policy refused by path. */
+export function splitRefused(
+  calls: readonly Record<string, unknown>[],
+  refused: readonly RefusedEdit[],
+): { kept: Record<string, unknown>[]; dropped: RefusedCall[] } {
+  const byPath = new Map(refused.map((edit) => [edit.path, edit]));
+  const kept: Record<string, unknown>[] = [];
+  const dropped: RefusedCall[] = [];
+  for (const call of calls) {
+    const { tool, path } = call;
+    const edit =
+      (tool === "apply_edit" || tool === "write_file") && typeof path === "string"
+        ? byPath.get(path)
+        : undefined;
+    if (edit === undefined || (tool !== "apply_edit" && tool !== "write_file")) {
+      kept.push(call);
+    } else {
+      dropped.push({
+        kind: "refused",
+        tool,
+        path: edit.path,
+        ruleId: edit.ruleId,
+        message: edit.message.slice(0, 1_000),
+      });
+    }
+  }
+  return { kept, dropped };
+}
 
 function summary(responses: OllamaChatResponse[], model: string, durationMs: number) {
   const last = responses.at(-1);
@@ -209,9 +244,18 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
         const refused = read.kind === "calls" ? refusedEdits(read.calls, policy) : [];
         const result = ((): TurnResult | null => {
           switch (read.kind) {
-            case "calls":
-              if (refused.length > 0) return null;
-              return { toolCalls: read.calls, model, policyChecks };
+            case "calls": {
+              if (refused.length === 0) return { toolCalls: read.calls, model, policyChecks };
+              // Only the forbidden edits are refused; the rest of the answer runs, and the model
+              // reads the refusal with its results next turn (P5.7: re-asking for the whole
+              // answer made it rethink past the answer cap).
+              const { kept, dropped } = splitRefused(read.calls, refused);
+              // A refusal that can't be stored (a malformed path such as "./src/a.ts") would
+              // stop the attempt: the whole answer is asked again instead (review M1).
+              const storable = dropped.every((call) => refusedCallSchema.safeParse(call).success);
+              if (kept.length === 0 || !storable) return null;
+              return { toolCalls: kept, refused: dropped, model, policyChecks };
+            }
             case "submit":
               return {
                 done: "submit",
