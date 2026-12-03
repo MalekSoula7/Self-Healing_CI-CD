@@ -1461,3 +1461,12 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
   - A submit counts only when the failing check and the configured tests each passed after the last edit.
   - A refused test edit adds a hint to its feedback, in the next turn's context and in the in-turn nudge: "Test files can't change: make the source code satisfy the tests as they are."
 - **Gate:** typecheck, lint, format, 2,720 tests.
+- **Run 8** (`node/type-error`, with the change above): the iteration cap was reached; nothing was submitted or pushed.
+  - Turn 1 went as designed (one call; the test edit refused with its hint).
+  - The model then replaced `lineItemTotal`'s signature line, breaking `src/cart.ts`.
+  - It repeated an edit that no longer applied 6 times in a row, despite being shown the file's current lines each time.
+- **Where the type-error scenario stands after 8 real runs:**
+  - Run 3 was fixed and merged (P5.7).
+  - The loop's failures were fixed one by one: the cap, the stall, and unchecked submits.
+  - What remains is qwen3:14b's judgment on this scenario (a 1-in-5 success rate across runs 3 to 8, from varied mistakes).
+  - Measure model changes on the eval set (Phase 8), not on single runs.
