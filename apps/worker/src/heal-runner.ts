@@ -27,7 +27,9 @@ import {
   attemptCommandsSchema,
   refusedCallSchema,
   toolCallSchema,
+  toolResultSchema,
   type RefusedCall,
+  type ToolCall,
 } from "@pipeheal/shared/protocol";
 import type { OllamaChatResponse, OllamaClient, OllamaMessage } from "./ollama";
 import type { ModelCallSummary, PolicyCheck, TurnResult, TurnRunner } from "./queues/turns";
@@ -103,6 +105,38 @@ export function checkEdits(
 
 /** One field of the model's final answer, within its share of the stored reason. */
 const field = (text: string) => (text.length <= 1_200 ? text : `${text.slice(0, 1_197)}...`);
+
+/** Why a submit_fix isn't accepted yet, and what to do instead. `check` is PipeHeal's own name. */
+function uncheckedNudge(check: string): string {
+  return `Run the ${check} check after your last edit and see it pass before calling submit_fix: PipeHeal doesn't accept a fix it hasn't seen checked. ${NUDGE}`;
+}
+
+/**
+ * Whether `check` passed in a run after the model's last edit that applied, with at least one
+ * edit applied. The runner reports both: guidance for the loop, never proof of a fix.
+ */
+export function checkedSinceLastEdit(timeline: readonly TimelineEvent[], check: string): boolean {
+  const calls = new Map<string, ToolCall>();
+  let edited = false;
+  let passed = false;
+  for (const event of timeline) {
+    if (event.type === "TOOL_CALL") {
+      const call = toolCallSchema.safeParse(event.payload);
+      if (call.success) calls.set(call.data.callId, call.data);
+    } else if (event.type === "TOOL_RESULT") {
+      const result = toolResultSchema.safeParse(event.payload);
+      const call = result.success ? calls.get(result.data.callId) : undefined;
+      if (!result.success || call === undefined) continue;
+      if (EDIT_TOOLS.has(call.tool) && result.data.ok) {
+        edited = true;
+        passed = false;
+      } else if (call.tool === "run_check" && call.name === check) {
+        passed = result.data.ok;
+      }
+    }
+  }
+  return edited && passed;
+}
 
 /** An answer's calls, split into those that run and the edits the policy refused by path. */
 export function splitRefused(
@@ -242,6 +276,12 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
           "heal model answered",
         );
         const refused = read.kind === "calls" ? refusedEdits(read.calls, policy) : [];
+        // A fix is submitted only once the failing check passed after the last edit (P5.7: the
+        // model claimed checks it never ran). The server validates the fix whatever this says.
+        const unchecked =
+          read.kind === "submit" &&
+          brief.commands[brief.failingCheck] !== undefined &&
+          !checkedSinceLastEdit(timeline, brief.failingCheck);
         const result = ((): TurnResult | null => {
           switch (read.kind) {
             case "calls": {
@@ -257,6 +297,7 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
               return { toolCalls: kept, refused: dropped, model, policyChecks };
             }
             case "submit":
+              if (unchecked) return null;
               return {
                 done: "submit",
                 // Each field keeps its share of the 4,000-character reason (review L2).
@@ -292,7 +333,9 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
           const reason =
             refused.length > 0
               ? "the model kept editing paths the policy forbids"
-              : "the model didn't call a tool";
+              : unchecked
+                ? "the model submitted a fix it hadn't checked"
+                : "the model didn't call a tool";
           return { done: "stopped", reason, model, policyChecks };
         }
         const cutOff = response.done_reason === "length" && read.kind === "none";
@@ -305,11 +348,13 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
             content:
               refused.length > 0
                 ? refusalNudge(refused)
-                : read.kind === "invalid"
-                  ? `PipeHeal refused that call (${read.reason}). ${NUDGE}`
-                  : cutOff
-                    ? CUT_OFF_NUDGE
-                    : NUDGE,
+                : unchecked
+                  ? uncheckedNudge(brief.failingCheck)
+                  : read.kind === "invalid"
+                    ? `PipeHeal refused that call (${read.reason}). ${NUDGE}`
+                    : cutOff
+                      ? CUT_OFF_NUDGE
+                      : NUDGE,
           },
         );
       }

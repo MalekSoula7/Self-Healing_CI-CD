@@ -1442,3 +1442,12 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
   - L2: the path shown in a refusal is capped at 300 characters.
   - M1 can't happen today: a malformed path such as `./src/a.ts` is refused as an invalid call before any split. A guard keeps the old nudge if a refusal ever couldn't be stored.
 - **Gate:** typecheck, lint, format, 2,712 tests (a `packages/policy` property test timed out once under load and passes on a rerun).
+
+## 2026-12-03 · A fix is submitted only after its check passed
+
+- **Run 6** (`node/type-error`, with the per-call refusal): no stall.
+  - Turn 1 was one model call of 412 tokens. The test-file edit was refused on its own; the source edit and the typecheck ran.
+  - The model then changed the import without updating its use, and submitted claiming "typecheck passes" without running it.
+  - The server refused the fix: typecheck, lint and tests failed. The test comparison ran (10-test baseline).
+- **Changed (SPEC §7.3):** `submit_fix` counts only when the failing check passed in a run after the last edit that applied, if the repository has a command for it. Otherwise the model is told to run it first, with the same single retry, and a second unchecked submit stops the attempt.
+- **Gate:** typecheck, lint, format, 2,718 tests (two tests timed out at 5 s under load and pass on a rerun).

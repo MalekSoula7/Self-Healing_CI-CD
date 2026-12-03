@@ -90,6 +90,31 @@ const START = stored("INFO", 1, {
   reports: [],
 });
 
+/** An edit that applied, then the failing check (`test`) passing: a fix the model checked. */
+const EDITED = [
+  stored("TOOL_CALL", 1, {
+    callId: "s1c1-aaaaaaaa",
+    tool: "apply_edit",
+    path: "src/cart.ts",
+    oldStr: "a",
+    newStr: "b",
+  }),
+  stored("TOOL_RESULT", 2, { callId: "s1c1-aaaaaaaa", ok: true, output: "diff --git" }),
+];
+const PASSED = (stepSeq: number, ok = true) => [
+  stored("TOOL_CALL", stepSeq, {
+    callId: `s${String(stepSeq)}c1-bbbbbbbb`,
+    tool: "run_check",
+    name: "test",
+  }),
+  stored("TOOL_RESULT", stepSeq + 1, {
+    callId: `s${String(stepSeq)}c1-bbbbbbbb`,
+    ok,
+    output: ok ? "10 passed" : "1 failed",
+  }),
+];
+const CHECKED = [START, ...EDITED, ...PASSED(2)];
+
 const DIFF = (path: string) =>
   [
     `diff --git a/${path} b/${path}`,
@@ -156,7 +181,8 @@ describe("healTurnRunner", () => {
       }),
     ]);
 
-    expect(await submit.next([START])).toMatchObject({
+    // A fix the failing check passed on after the last edit (P5.7).
+    expect(await submit.next(CHECKED)).toMatchObject({
       done: "submit",
       reason:
         "Root cause: summed counts\nChanges: sum prices\nVerification: tests pass\nConfidence: high",
@@ -164,6 +190,57 @@ describe("healTurnRunner", () => {
     expect(await giveUp.next([START])).toMatchObject({
       done: "gave_up",
       reason: "needs a secret\nCategory: config\nNext step: add it",
+    });
+  });
+
+  describe("a fix submitted before the failing check passed on it (P5.7)", () => {
+    const submitFix = call("submit_fix", {
+      root_cause: "renamed",
+      changes: "updated the import",
+      verification: "typecheck passes",
+      confidence: "high",
+    });
+    const runCheck = call("run_check", { name: "test" });
+
+    it.each([
+      ["no edit applied", [START]],
+      ["no check after the edit", [START, ...EDITED]],
+      ["a check that failed", [START, ...EDITED, ...PASSED(2, false)]],
+      ["an edit after the passing check", [START, ...PASSED(1), ...EDITED]],
+    ])("isn't accepted with %s: the model is told to run it first", async (_name, history) => {
+      const { requests, next } = setup([
+        answer({ tool_calls: [submitFix] }),
+        answer({ tool_calls: [runCheck] }),
+      ]);
+
+      expect(await next(history)).toMatchObject({
+        toolCalls: [{ tool: "run_check", name: "test" }],
+      });
+      const nudge = requests[1]?.messages.at(-1)?.content ?? "";
+      expect(nudge).toContain("Run the test check after your last edit");
+    });
+
+    it("stops when the model submits it unchecked again", async () => {
+      const { next } = setup([
+        answer({ tool_calls: [submitFix] }),
+        answer({ tool_calls: [submitFix] }),
+      ]);
+
+      expect(await next([START, ...EDITED])).toMatchObject({
+        done: "stopped",
+        reason: "the model submitted a fix it hadn't checked",
+      });
+    });
+
+    it("is accepted when the repository has no command for the failing check", async () => {
+      const { next } = setup([answer({ tool_calls: [submitFix] })], {
+        brief: { ...BRIEF, commands: {} },
+        policy,
+        trustedPolicy: policy,
+        startedAt: STARTED,
+      });
+
+      expect(await next([START, ...EDITED])).toMatchObject({ done: "submit" });
     });
   });
 
