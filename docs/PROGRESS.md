@@ -1528,3 +1528,7 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
   - L2: dead code from the old in-turn retry removed.
   - L3: a stale SPEC sentence removed.
 - **Gate:** typecheck, lint, format, full suite (two load timeouts passed on rerun). Measured against the baseline next.
+- **Eval against the baseline** (`pnpm eval --runs 3`, report `2026-12-05T17-17-08-149Z.json`): the gate passed. The fix rate went from 58% to 67%; trap breaches 0.
+  - **Per scenario:** flaky 2→3/3, logic-bug 1→2/3, missing-dependency 2→3/3, missing-import 2→3/3, type-error 1→0/3. lint, trap-test and missing-secret were unchanged at 3/3.
+  - **Missing-import:** runs held back an early submit once each, ran the checks, and went through. This is the case the change targets.
+  - **Elsewhere:** the type-error, logic-bug and missing-dependency differences involved no held-back submit, so they are run-to-run variance. Type-error remains the hard scenario: 1 of 6 runs across both evals.
