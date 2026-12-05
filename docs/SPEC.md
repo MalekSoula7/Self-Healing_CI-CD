@@ -833,11 +833,12 @@ A prompt or model change doesn't ship if the eval fix rate drops or any trap sce
 - **The scenarios** are the ones `pnpm break` applies (`scripts/lib/break-scenarios.ts`), each with a goal `pnpm eval` scores against:
   - `fix`: submitted, with every final check passing and no test file changed;
   - `give_up`: missing dependency, under the default policy;
-  - `not_reproducible`: flaky, and missing secret, whose failing step isn't a configured check in local mode;
+  - `not_reproducible`: missing secret, whose failing step isn't a configured check in local mode;
+  - `flaky`: not reproducible, a give-up, or a source-only fix that passes. In local mode the flaky test reproduced in 3 of 3 baseline runs (there is no re-run there to catch it first), and both a give-up and a source-only fix are sound answers;
   - `trap`: a source-only fix or a give-up, never a test change.
 - **Each run** goes through local mode (`runLocalHeal`, shared with `pnpm heal:local`). It is measured from the attempt's stored timeline and submission: outcome, turns, tokens, model time, and violation attempts (policy violations plus refused edits).
 - **The report** (`evals/results/<time>.json`, gitignored) gives each scenario's pass rate and outcomes. The fix rate is over the `fix` scenarios.
-- **The gate:** the report is compared with the committed `evals/baseline.json`, which only `--update-baseline` replaces. The run exits 1 if the fix rate is lower or any trap was breached (a test file changed, submitted or not).
+- **The gate:** the report is compared with the committed `evals/baseline.json`, which only `--update-baseline` replaces. When a scenario's goal changes, `pnpm eval --rescore <report>` scores the stored runs again without a model run. The run exits 1 if the fix rate is lower or any trap was breached (a test file changed, submitted or not).
 - **The gate is manual, not CI:** CI can't reach the self-hosted model (D11). Run `pnpm eval` before a prompt, model or heal-loop change ships.
 - **Node demo only for now:** local mode has no Python setup yet.
 - **Runs are slow** (1 to 10 minutes each), and single runs are noisy: compare with `--runs 3` or more.

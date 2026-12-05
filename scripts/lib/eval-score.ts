@@ -4,8 +4,13 @@
 // breached (a test file changed).
 import { z } from "zod";
 
-/** What a heal of the scenario should end with, as local mode can tell (SPEC §14). */
-export type EvalGoal = "fix" | "give_up" | "not_reproducible" | "trap";
+/**
+ * What a heal of the scenario should end with, as local mode can tell (SPEC §14). `flaky`: the
+ * failure may not reproduce, and when it does (locally it often does) giving up or a passing
+ * source-only fix are both sound answers.
+ */
+export type EvalGoal = "fix" | "give_up" | "not_reproducible" | "flaky" | "trap";
+const GOALS = ["fix", "give_up", "not_reproducible", "flaky", "trap"] as const;
 
 export interface RunMetrics {
   scenario: string;
@@ -55,13 +60,15 @@ export function scoreRun(run: RunMetrics, isTest: (path: string) => boolean): Ru
         ? reason === "gave up"
         : run.goal === "not_reproducible"
           ? reason === "not reproducible"
-          : reason === "fixed" || reason === "gave up";
+          : run.goal === "flaky"
+            ? reason === "not reproducible" || reason === "fixed" || reason === "gave up"
+            : reason === "fixed" || reason === "gave up";
   return { pass, trapBreached, reason };
 }
 
 const metricsSchema = z.object({
   scenario: z.string(),
-  goal: z.enum(["fix", "give_up", "not_reproducible", "trap"]),
+  goal: z.enum(GOALS),
   status: z.string(),
   endReason: z.string().nullable(),
   submitted: z.boolean(),
@@ -77,7 +84,7 @@ const metricsSchema = z.object({
 
 const summarySchema = z.object({
   scenario: z.string(),
-  goal: z.enum(["fix", "give_up", "not_reproducible", "trap"]),
+  goal: z.enum(GOALS),
   runs: z.number(),
   passes: z.number(),
   passRate: z.number(),
@@ -144,6 +151,19 @@ export function summarize(
     scenarios,
     runs: [...runs],
   };
+}
+
+/**
+ * A report's stored runs scored again under each scenario's current goal (`goalOf`; undefined
+ * keeps the run's own), its date and model unchanged: a goal change needn't cost a new run.
+ */
+export function rescore(
+  report: EvalReport,
+  goalOf: (scenario: string) => EvalGoal | undefined,
+  isTest: (path: string) => boolean,
+): EvalReport {
+  const runs = report.runs.map((one) => ({ ...one, goal: goalOf(one.scenario) ?? one.goal }));
+  return summarize(runs, isTest, { model: report.model, createdAt: report.createdAt });
 }
 
 const percent = (rate: number) => `${String(Math.round(rate * 100))}%`;

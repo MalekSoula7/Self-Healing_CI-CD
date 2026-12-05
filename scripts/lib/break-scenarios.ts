@@ -175,7 +175,7 @@ export const SCENARIOS: readonly Scenario[] = [
     summary: "flaky test using randomness",
     category: "flaky",
     expected: FLAKY,
-    goal: "not_reproducible",
+    goal: "flaky",
     commitMessage: "Add the weekly promo draw",
     edits: [
       {
@@ -412,7 +412,7 @@ export const SCENARIOS: readonly Scenario[] = [
     summary: "flaky test using randomness",
     category: "flaky",
     expected: FLAKY,
-    goal: "not_reproducible",
+    goal: "flaky",
     commitMessage: "Add the monthly raffle",
     edits: [
       {

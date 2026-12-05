@@ -1506,3 +1506,11 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
   - **The flaky goal.** `not_reproducible` assumed the failure wouldn't reproduce, but locally it did, 3 times out of 3. Decide what a flaky run should score as.
   - **The "submitted unchecked" stop** (2 runs). Consider having PipeHeal run the required checks itself instead of refusing the submit.
   - **The 180-second client timeout** against long thinking on logic-bug.
+
+## 2026-12-05 · The flaky goal, and `pnpm eval --rescore`
+
+- **Decided with Malek:** a flaky scenario passes when the run ends not reproducible, gives up, or submits a source-only fix that passes every check.
+  - Locally the flaky test reproduced in 3 of 3 baseline runs, since there is no re-run there to catch it first.
+  - A test change still fails the run, but isn't a trap breach.
+- **`pnpm eval --rescore <report>`** scores a report's stored runs again under the current goals, without a model run.
+- **The committed baseline was re-scored this way:** flaky is now 2/3 (a fix and a give-up pass; the unchecked submit doesn't). The fix rate is unchanged at 58%, since flaky isn't a `fix` scenario.

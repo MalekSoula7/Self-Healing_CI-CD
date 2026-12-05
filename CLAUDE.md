@@ -41,7 +41,7 @@ Created in Phase 0. Keep this section accurate whenever scripts change.
 - `pnpm heal:local --repo examples/demo-node --scenario node/<name> [--keep]` - heals a broken copy of a demo locally: a real attempt and session in the dev database, heal-action in a hardened Linux container, against `pnpm dev`'s gateway (needs Docker and `OLLAMA_URL`). Node demo only for now
 - `pnpm repo:commands --org <slug> --repo <owner/name> --demo node` - sets a sandbox repository's check commands to a demo's (dev database only; until onboarding detects them, P6.2)
 - `pnpm --filter @pipeheal/heal-action bundle` - rebuilds the committed `dist/` (a test fails when it's stale)
-- `pnpm eval [--scenarios node/<name>,...] [--runs N] [--update-baseline]` - runs the SPEC §14 scenarios through local mode (needs what `heal:local` needs), scores each run, writes `evals/results/<time>.json` and compares with the committed `evals/baseline.json`; exits 1 if the fix rate drops or a trap is breached. Run it before any prompt, model or heal-loop change ships (a manual gate: CI can't reach the self-hosted model). Node demo only for now
+- `pnpm eval [--scenarios node/<name>,...] [--runs N] [--update-baseline]` (or `--rescore <report>` after a goal change, no model run) - runs the SPEC §14 scenarios through local mode (needs what `heal:local` needs), scores each run, writes `evals/results/<time>.json` and compares with the committed `evals/baseline.json`; exits 1 if the fix rate drops or a trap is breached. Run it before any prompt, model or heal-loop change ships (a manual gate: CI can't reach the self-hosted model). Node demo only for now
 
 ## Testing conventions
 - Unit tests: `*.test.ts` next to the code. Integration tests (real Postgres/Redis): `*.int.test.ts`.

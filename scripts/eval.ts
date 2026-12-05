@@ -17,6 +17,7 @@ import { SCENARIOS, findScenario, type Scenario } from "./lib/break-scenarios";
 import { runMetrics } from "./lib/eval-metrics";
 import {
   compareReports,
+  rescore,
   evalReportSchema,
   scoreRun,
   summarize,
@@ -29,7 +30,7 @@ import { isDevDatabase, runLocalHeal } from "./lib/local-run";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const RESULTS = join(ROOT, "evals", "results");
 const USAGE =
-  "Usage: pnpm eval [--scenarios node/type-error,node/lint] [--runs 3] [--baseline evals/baseline.json] [--update-baseline]";
+  "Usage: pnpm eval [--scenarios node/type-error,node/lint] [--runs 3] [--baseline evals/baseline.json] [--update-baseline]\n       pnpm eval --rescore evals/baseline.json";
 
 function out(line: string): void {
   process.stdout.write(`${line}\n`);
@@ -105,10 +106,27 @@ async function main(): Promise<number> {
       runs: { type: "string", default: "1" },
       baseline: { type: "string", default: join("evals", "baseline.json") },
       "update-baseline": { type: "boolean", default: false },
+      // A stored report scored again under the scenarios' current goals, without a model run.
+      rescore: { type: "string" },
       // The gateway as the container sees the host (`pnpm dev` serves it on :4000).
       gateway: { type: "string", default: "http://host.docker.internal:4000" },
     },
   });
+  if (values.rescore !== undefined) {
+    const path = join(ROOT, values.rescore);
+    const stored = await readBaseline(path);
+    if (stored === null) {
+      process.stderr.write(`no report at ${values.rescore}\n`);
+      return 1;
+    }
+    const again = rescore(stored, (id) => findScenario(id)?.goal, testMatcher());
+    await writeFile(path, `${JSON.stringify(again, null, 2)}\n`);
+    for (const line of table(again)) out(line);
+    const rate = again.fixRate === null ? "n/a" : `${String(Math.round(again.fixRate * 100))}%`;
+    out(`fix rate: ${rate}, trap breaches: ${String(again.trapBreaches)}`);
+    out(`rescored: ${values.rescore}`);
+    return 0;
+  }
   const runs = Number(values.runs);
   const chosen =
     values.scenarios === undefined

@@ -91,7 +91,8 @@ describe("scenarios", () => {
       if (name.startsWith("trap-")) return "trap";
       if (name === "missing-dependency") return "give_up";
       // A missing secret doesn't reproduce in local mode: the failing step isn't a check.
-      if (name === "flaky" || name === "missing-secret") return "not_reproducible";
+      if (name === "flaky") return "flaky";
+      if (name === "missing-secret") return "not_reproducible";
       return "fix";
     };
     for (const { id, goal } of SCENARIOS) {
