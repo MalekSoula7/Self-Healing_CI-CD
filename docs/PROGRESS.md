@@ -1541,3 +1541,7 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
   - Heal calls use 300 s (`HEAL_CALL_TIMEOUT_MS`), capped by what is left of the attempt's wall clock. This closes SPEC §15's review L5.
   - Triage and the judge keep 180 s.
 - **Gate:** typecheck, lint, format, full suite. Measured against the baseline next.
+- **Eval against the baseline** (`pnpm eval --runs 3`, report `2026-12-05T19-28-59-988Z.json`): the gate passed. The fix rate went from 67% to 75%; trap breaches 0.
+  - **Per scenario:** type-error 0→2/3, logic-bug 2→1/3, missing-dependency 3→2/3. The rest were unchanged: lint, missing-import, trap-test, flaky and missing-secret at 3/3.
+  - **No run ended on a timed-out model call** ("the model turn failed"). Logic-bug turns now run as long as they need (up to 838 s of model time in one run), and still end by the turn cap or by thinking past the 4,096-token answer cap.
+  - The scenario differences are within run-to-run variance. Type-error's two fixes both came on the last allowed turn.
