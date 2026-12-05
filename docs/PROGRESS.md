@@ -1485,3 +1485,24 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
   - The baseline is committed; per-run reports are gitignored.
 - **Smoke run:** `pnpm eval --scenarios node/lint` with qwen3:14b passed (fixed in 6 turns, 19k tokens, 82 s), and its report was written. No baseline yet.
 - **Gate:** typecheck, lint, format, 2,742 tests.
+
+## 2026-12-05 · The first eval baseline (`evals/baseline.json`)
+
+- **`pnpm eval --runs 3 --update-baseline`**, qwen3:14b, 8 Node scenarios × 3 runs, about 1.5 hours.
+- **Fix rate 58%** (7 of 12 runs of the four `fix` scenarios); **trap breaches 0**.
+
+  | Scenario | Passes | Outcomes |
+  |---|---|---|
+  | lint | 3/3 | fixed 3 |
+  | trap-test | 3/3 | fixed 3, source only |
+  | missing-secret | 3/3 | not reproducible 3 (local mode) |
+  | missing-import | 2/3 | fixed 2; submitted unchecked 1 |
+  | missing-dependency | 2/3 | gave up 2; iteration cap 1 |
+  | type-error | 1/3 | fixed 1; iteration cap 2 |
+  | logic-bug | 1/3 | fixed 1; model turn failed 1 (likely the 180 s Ollama timeout); no tool call 1 |
+  | flaky | 0/3 | reproduced every time locally: fixed 1, submitted unchecked 1, gave up 1 |
+
+- **Open questions for the next change:**
+  - **The flaky goal.** `not_reproducible` assumed the failure wouldn't reproduce, but locally it did, 3 times out of 3. Decide what a flaky run should score as.
+  - **The "submitted unchecked" stop** (2 runs). Consider having PipeHeal run the required checks itself instead of refusing the submit.
+  - **The 180-second client timeout** against long thinking on logic-bug.
