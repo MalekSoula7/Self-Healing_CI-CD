@@ -42,6 +42,7 @@ const info = z.union([
   }),
   z.object({ kind: z.literal("submission"), files: z.number().int() }),
   z.object({ kind: z.literal("refused"), path: z.string(), ruleId: z.string() }),
+  z.object({ kind: z.literal("submit_deferred"), checks: z.array(z.string()).min(1).max(5) }),
 ]);
 
 export interface TimelineCall {
@@ -72,6 +73,9 @@ function note(payload: unknown): string | null {
   if (parsed.data.kind === "submission") {
     const { files } = parsed.data;
     return `The fix was submitted: ${String(files)} file${files === 1 ? "" : "s"}.`;
+  }
+  if (parsed.data.kind === "submit_deferred") {
+    return `The model submitted before ${parsed.data.checks.join(" and ")} passed on its last edit, so PipeHeal ran ${parsed.data.checks.length === 1 ? "it" : "them"} first.`;
   }
   if (parsed.data.kind === "refused") {
     // Rendered as text by the page; the path is the model's, the rule ID PipeHeal's.

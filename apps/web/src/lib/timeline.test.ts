@@ -66,6 +66,16 @@ describe("timelineSteps", () => {
     expect(third).toMatchObject({ notes: ["The fix was submitted: 1 file."], calls: [] });
   });
 
+  it("notes a submit held back for its checks (P5.7)", () => {
+    const [step] = timelineSteps([
+      event(1, "INFO", { kind: "submit_deferred", checks: ["typecheck", "test"] }),
+    ]);
+
+    expect(step?.notes).toEqual([
+      "The model submitted before typecheck and test passed on its last edit, so PipeHeal ran them first.",
+    ]);
+  });
+
   it("notes an edit refused before it ran (P5.7)", () => {
     const [step] = timelineSteps([
       event(1, "INFO", {

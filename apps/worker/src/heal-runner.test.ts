@@ -200,35 +200,52 @@ describe("healTurnRunner", () => {
       verification: "typecheck passes",
       confidence: "high",
     });
-    const runCheck = call("run_check", { name: "test" });
-
     it.each([
       ["no edit applied", [START]],
       ["no check after the edit", [START, ...EDITED]],
       ["a check that failed", [START, ...EDITED, ...PASSED(2, false)]],
       ["an edit after the passing check", [START, ...PASSED(1), ...EDITED]],
-    ])("isn't accepted with %s: the model is told to run it first", async (_name, history) => {
-      const { requests, next } = setup([
-        answer({ tool_calls: [submitFix] }),
-        answer({ tool_calls: [runCheck] }),
-      ]);
+    ])("is held back with %s: the turn runs the check instead", async (_name, history) => {
+      const { requests, next } = setup([answer({ tool_calls: [submitFix] })]);
 
-      expect(await next(history)).toMatchObject({
+      expect(await next(history)).toEqual({
         toolCalls: [{ tool: "run_check", name: "test" }],
+        deferred: { kind: "submit_deferred", checks: ["test"] },
+        model: expect.objectContaining({ outputTokens: 50 }) as unknown,
+        policyChecks: [],
       });
-      const nudge = requests[1]?.messages.at(-1)?.content ?? "";
-      expect(nudge).toContain("Run the test check after your last edit");
+      // One model call: no retry within the turn.
+      expect(requests).toHaveLength(1);
     });
 
-    it("stops when the model submits it unchecked again", async () => {
-      const { next } = setup([
-        answer({ tool_calls: [submitFix] }),
-        answer({ tool_calls: [submitFix] }),
-      ]);
+    describe("capped when the model submits, after 3 held back (review L1)", () => {
+      const deferral = (stepSeq: number) =>
+        stored("INFO", stepSeq, { kind: "submit_deferred", checks: ["test"] });
+      const deferrals = [deferral(3), deferral(5), deferral(7)];
 
-      expect(await next([START, ...EDITED])).toMatchObject({
-        done: "stopped",
-        reason: "the model submitted a fix it hadn't checked",
+      it("stops at a fourth unchecked submit", async () => {
+        const { next } = setup([answer({ tool_calls: [submitFix] })]);
+
+        expect(await next([START, ...deferrals, ...EDITED])).toMatchObject({
+          done: "stopped",
+          reason: "the model kept submitting fixes whose checks hadn't passed",
+        });
+      });
+
+      it("still holds back the third one, so its checks reach the model", async () => {
+        const { next } = setup([answer({ tool_calls: [submitFix] })]);
+
+        expect(await next([START, deferral(3), deferral(5), ...EDITED])).toMatchObject({
+          deferred: { checks: ["test"] },
+        });
+      });
+
+      it("accepts a submit whose checks passed after the third one", async () => {
+        const { next } = setup([answer({ tool_calls: [submitFix] })]);
+
+        expect(await next([START, ...deferrals, ...EDITED, ...PASSED(8)])).toMatchObject({
+          done: "submit",
+        });
       });
     });
 
@@ -256,17 +273,27 @@ describe("healTurnRunner", () => {
         }),
       ];
 
-      it("isn't accepted with only the failing check passing", async () => {
-        const { requests, next } = setup(
-          [answer({ tool_calls: [submitFix] }), answer({ tool_calls: [runCheck] })],
-          typecheckBrief,
-        );
+      it("runs only the checks that haven't passed since the last edit", async () => {
+        const { next } = setup([answer({ tool_calls: [submitFix] })], typecheckBrief);
 
-        await next([START, ...EDITED, ...ran(2, "typecheck", true), ...ran(3, "test", false)]);
-
-        expect(requests[1]?.messages.at(-1)?.content).toContain(
-          "Run the typecheck and test checks after your last edit and see them pass",
-        );
+        expect(
+          await next([START, ...EDITED, ...ran(2, "typecheck", true), ...ran(3, "test", false)]),
+        ).toMatchObject({
+          toolCalls: [{ tool: "run_check", name: "test" }],
+          deferred: { checks: ["test"] },
+        });
+        expect(
+          await setup([answer({ tool_calls: [submitFix] })], typecheckBrief).next([
+            START,
+            ...EDITED,
+          ]),
+        ).toMatchObject({
+          toolCalls: [
+            { tool: "run_check", name: "typecheck" },
+            { tool: "run_check", name: "test" },
+          ],
+          deferred: { checks: ["typecheck", "test"] },
+        });
       });
 
       it("is accepted once both passed after the last edit", async () => {

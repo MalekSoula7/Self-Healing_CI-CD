@@ -5,7 +5,12 @@
 import { randomBytes } from "node:crypto";
 import type { AgentEvent, SystemScope, TurnInput } from "@pipeheal/db";
 import type { Logger } from "@pipeheal/shared/logger";
-import { LIMITS, toolCallSchema, type RefusedCall } from "@pipeheal/shared/protocol";
+import {
+  LIMITS,
+  toolCallSchema,
+  type DeferredSubmit,
+  type RefusedCall,
+} from "@pipeheal/shared/protocol";
 import { Queue, UnrecoverableError, Worker } from "bullmq";
 import type { Redis } from "ioredis";
 import { ZodError, z } from "zod";
@@ -42,6 +47,8 @@ export type TurnResult = (
       model: ModelCallSummary;
       /** Edits of the same answer refused by their path before they ran (P5.7). */
       refused?: RefusedCall[];
+      /** A submit_fix held back: these calls run its required checks instead (P5.7). */
+      deferred?: DeferredSubmit;
     }
   | {
       done: "submit" | "gave_up" | "stopped";
@@ -177,6 +184,7 @@ export async function processTurnJob(job: QueueJob, deps: TurnsDeps): Promise<vo
     ...(result.refused === undefined || result.refused.length === 0
       ? {}
       : { refused: result.refused }),
+    ...(result.deferred === undefined ? {} : { deferred: result.deferred }),
     ...checksOf(result),
   });
   log.info({ toolCalls: calls.data.length }, "turn ready");

@@ -6,6 +6,7 @@
 import {
   HEAL_PROMPT_VERSION,
   HEAL_TOOLS,
+  MAX_DEFERRALS,
   buildHealMessages,
   buildHealSystemPrompt,
   editViolations,
@@ -26,6 +27,7 @@ import type { Logger } from "@pipeheal/shared/logger";
 import {
   LIMITS,
   attemptCommandsSchema,
+  deferredSubmitSchema,
   refusedCallSchema,
   toolCallSchema,
   toolResultSchema,
@@ -108,10 +110,11 @@ export function checkEdits(
 /** One field of the model's final answer, within its share of the stored reason. */
 const field = (text: string) => (text.length <= 1_200 ? text : `${text.slice(0, 1_197)}...`);
 
-/** Why a submit_fix isn't accepted yet, and what to do instead. `check` is PipeHeal's own name. */
-function uncheckedNudge(checks: readonly string[]): string {
-  const names = checks.join(" and ");
-  return `Run the ${names} check${checks.length === 1 ? "" : "s"} after your last edit and see ${checks.length === 1 ? "it" : "them"} pass before calling submit_fix: PipeHeal doesn't accept a fix it hasn't seen checked. ${NUDGE}`;
+/** Submits already held back for their checks in this attempt. */
+function deferralsIn(timeline: readonly TimelineEvent[]): number {
+  return timeline.filter(
+    (event) => event.type === "INFO" && deferredSubmitSchema.safeParse(event.payload).success,
+  ).length;
 }
 
 /**
@@ -310,8 +313,40 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
               if (kept.length === 0 || !storable) return null;
               return { toolCalls: kept, refused: dropped, model, policyChecks };
             }
-            case "submit":
-              if (unchecked) return null;
+            case "submit": {
+              if (unchecked) {
+                // The checks run instead, and the model reads their results next turn: a fix
+                // isn't lost because the model skipped them (P5.7 eval: 2 of 24 runs). Capped
+                // here, so a deferral's checks always come back to the model (review L1).
+                if (deferralsIn(timeline) >= MAX_DEFERRALS) {
+                  return {
+                    done: "stopped",
+                    reason: "the model kept submitting fixes whose checks hadn't passed",
+                    model,
+                    policyChecks,
+                  };
+                }
+                const pending = required.filter((check) => !checkedSinceLastEdit(timeline, check));
+                // Always valid: pending checks are named from the brief's own commands.
+                const deferred = deferredSubmitSchema.safeParse({
+                  kind: "submit_deferred",
+                  checks: pending,
+                });
+                if (!deferred.success) {
+                  return {
+                    done: "stopped",
+                    reason: "the submit's checks couldn't be run",
+                    model,
+                    policyChecks,
+                  };
+                }
+                return {
+                  toolCalls: pending.map((name) => ({ tool: "run_check", name })),
+                  deferred: deferred.data,
+                  model,
+                  policyChecks,
+                };
+              }
               return {
                 done: "submit",
                 // Each field keeps its share of the 4,000-character reason (review L2).
@@ -331,6 +366,7 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
                 model,
                 policyChecks,
               };
+            }
             case "give_up":
               return {
                 done: "gave_up",
@@ -347,9 +383,7 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
           const reason =
             refused.length > 0
               ? "the model kept editing paths the policy forbids"
-              : unchecked
-                ? "the model submitted a fix it hadn't checked"
-                : "the model didn't call a tool";
+              : "the model didn't call a tool";
           return { done: "stopped", reason, model, policyChecks };
         }
         const cutOff = response.done_reason === "length" && read.kind === "none";
@@ -362,13 +396,11 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
             content:
               refused.length > 0
                 ? refusalNudge(refused)
-                : unchecked
-                  ? uncheckedNudge(required)
-                  : read.kind === "invalid"
-                    ? `PipeHeal refused that call (${read.reason}). ${NUDGE}`
-                    : cutOff
-                      ? CUT_OFF_NUDGE
-                      : NUDGE,
+                : read.kind === "invalid"
+                  ? `PipeHeal refused that call (${read.reason}). ${NUDGE}`
+                  : cutOff
+                    ? CUT_OFF_NUDGE
+                    : NUDGE,
           },
         );
       }

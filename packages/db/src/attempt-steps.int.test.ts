@@ -304,6 +304,38 @@ describe("completeTurn", () => {
     expect(await loop.attempt()).toMatchObject({ status: "FAILED", iterations: 0 });
   });
 
+  it("stores a submit held back for its checks after the check calls that replace it", async () => {
+    const loop = await running();
+    await loop.accept(start());
+    const deferred = {
+      kind: "submit_deferred" as const,
+      checks: ["typecheck" as const, "test" as const],
+    };
+
+    const step = await loop.turn(1, {
+      toolCalls: [
+        { callId: "c1", tool: "run_check", name: "typecheck" },
+        { callId: "c2", tool: "run_check", name: "test" },
+      ],
+      model: MODEL,
+      deferred,
+    });
+
+    expect(step).toMatchObject({
+      status: "READY",
+      toolCalls: [{ callId: "c1" }, { callId: "c2" }],
+    });
+    const history = await loop.history();
+    expect(history.at(-1)).toMatchObject({ type: "INFO", payload: deferred });
+    await expect(
+      loop.turn(2, {
+        toolCalls: [{ callId: "c3", tool: "list_files", path: "." }],
+        model: MODEL,
+        deferred: { kind: "submit_deferred", checks: [] } as never,
+      }),
+    ).rejects.toThrow();
+  });
+
   it("stores the edits refused before they ran after the calls that run (P5.7)", async () => {
     const loop = await running();
     await loop.accept(start());

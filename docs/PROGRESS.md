@@ -1514,3 +1514,17 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
   - A test change still fails the run, but isn't a trap breach.
 - **`pnpm eval --rescore <report>`** scores a report's stored runs again under the current goals, without a model run.
 - **The committed baseline was re-scored this way:** flaky is now 2/3 (a fix and a give-up pass; the unchecked submit doesn't). The fix rate is unchanged at 58%, since flaky isn't a `fix` scenario.
+
+## 2026-12-05 · A submit made before its checks passed is held back, not refused
+
+- **Why:** 2 of the 24 baseline runs stopped as "submitted a fix it hadn't checked", at least one on a plausibly correct fix (missing-import #2, flaky #2).
+- **Changed (SPEC §7.3):**
+  - Such a submit now makes the turn run the pending checks itself (`run_check`), and stores the held-back submit as an `INFO` event (`kind: "submit_deferred"`).
+  - The model's next turn shows the submit answered "not accepted yet" and then the checks' results. If they pass, it resubmits and the submit counts.
+  - After 3 deferrals, a fourth unchecked submit stops the attempt.
+  - The dashboard notes each deferral.
+- **Security review:** no critical, high or medium findings. A deferred submit can't bypass validation or run anything but the repository's configured checks. Fixed:
+  - L1: the cap applied on the next turn, and could stop an attempt whose third deferral's checks had just passed. It now applies when the model submits.
+  - L2: dead code from the old in-turn retry removed.
+  - L3: a stale SPEC sentence removed.
+- **Gate:** typecheck, lint, format, full suite (two load timeouts passed on rerun). Measured against the baseline next.

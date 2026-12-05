@@ -10,7 +10,12 @@ import {
   parseUnifiedDiff,
   type EffectivePolicy,
 } from "@pipeheal/policy";
-import { refusedCallSchema, toolCallSchema, type RefusedCall } from "@pipeheal/shared/protocol";
+import {
+  deferredSubmitSchema,
+  refusedCallSchema,
+  toolCallSchema,
+  type RefusedCall,
+} from "@pipeheal/shared/protocol";
 import { z } from "zod";
 import { estimateTokens } from "../changes";
 import { FROM_PROTOCOL } from "./tools";
@@ -202,6 +207,15 @@ function feedback(violations: z.infer<typeof policySchema>["violations"]): strin
 export const TESTS_HINT =
   "Test files can't change: make the source code satisfy the tests as they are.";
 
+/** A submit held back (P5.7): the checks it needs ran in its place; their results follow. */
+function deferredContent(checks: readonly string[]): string {
+  const names = checks.join(" and ");
+  return (
+    wrap("tool_output", { ok: "false" }, "Not accepted yet.") +
+    `\n<policy_feedback>\nPipeHeal hasn't seen the ${names} check${checks.length === 1 ? "" : "s"} pass since your last edit, so it ran ${checks.length === 1 ? "it" : "them"} for you: the results follow. If ${checks.length === 1 ? "it passes" : "they all pass"}, call submit_fix again; otherwise fix what ${checks.length === 1 ? "it shows" : "they show"}.\n</policy_feedback>`
+  );
+}
+
 function refusalContent(refusal: RefusedCall): string {
   const rule = oneLineUntrusted(refusal.ruleId, 100);
   const detail = oneLineUntrusted(refusal.message, BRIEF_SHARES.feedbackDetail);
@@ -321,10 +335,22 @@ export function buildHealMessages(input: HealMessagesInput): {
       byCall.set(result.data.callId, message);
       messages.push(message);
     } else if (event.type === "INFO") {
-      // An edit of this answer that the server refused (stored after the calls that ran): shown
-      // as the model asked for it, answered before the results of the calls that ran.
+      // A call of this answer the server answered itself (stored after the calls that ran): an
+      // edit it refused, or a submit it held back for its checks. Shown as the model asked for
+      // it, answered before the results of the calls that ran.
       const refusal = refusedCallSchema.safeParse(event.payload);
-      if (!refusal.success) continue;
+      const deferred = refusal.success ? null : deferredSubmitSchema.safeParse(event.payload);
+      const answered = refusal.success
+        ? {
+            name: refusal.data.tool,
+            // Bounded: a refusal can't be shortened later to fit the context (review L2).
+            args: { path: neutralizeUntrusted(refusal.data.path.slice(0, 300)) },
+            content: refusalContent(refusal.data),
+          }
+        : deferred?.success === true
+          ? { name: "submit_fix", args: {}, content: deferredContent(deferred.data.checks) }
+          : null;
+      if (answered === null) continue;
       if (assistant === null) {
         assistant = { role: "assistant", content: "" };
         assistants.push(assistant);
@@ -332,20 +358,10 @@ export function buildHealMessages(input: HealMessagesInput): {
       }
       const at = refusedIn.get(assistant) ?? 0;
       const calls = [...(assistant.tool_calls ?? [])];
-      calls.splice(at, 0, {
-        function: {
-          name: refusal.data.tool,
-          // Bounded: a refusal can't be shortened later to fit the context (review L2).
-          arguments: { path: neutralizeUntrusted(refusal.data.path.slice(0, 300)) },
-        },
-      });
+      calls.splice(at, 0, { function: { name: answered.name, arguments: answered.args } });
       assistant.tool_calls = calls;
       refusedIn.set(assistant, at + 1);
-      messages.push({
-        role: "tool",
-        tool_name: refusal.data.tool,
-        content: refusalContent(refusal.data),
-      });
+      messages.push({ role: "tool", tool_name: answered.name, content: answered.content });
     } else {
       // POLICY_CHECK, the last event type.
       const check = policySchema.safeParse(event.payload);
@@ -391,6 +407,11 @@ export interface StopInput {
  */
 /** Edits refused before they ran, after which the loop stops. */
 export const MAX_REFUSALS = 3;
+/**
+ * Submits held back for their checks, after which another unchecked submit stops the loop. The
+ * heal runner applies it when the model submits, so a deferral's checks always reach the model.
+ */
+export const MAX_DEFERRALS = 3;
 
 export function stopReason(input: StopInput): string | null {
   let tokens = 0;

@@ -208,6 +208,20 @@ export const refusedCallSchema = z.strictObject({
 });
 export type RefusedCall = z.infer<typeof refusedCallSchema>;
 
+/**
+ * A submit_fix the server held back because the required checks hadn't passed since the model's
+ * last edit (P5.7 eval). The turn runs those checks instead, as run_check calls, and the model
+ * reads their results next turn. Stored as an INFO event of that turn.
+ */
+export const deferredSubmitSchema = z.strictObject({
+  kind: z.literal("submit_deferred"),
+  checks: z
+    .array(z.enum(["install", "build", "lint", "typecheck", "test"]))
+    .min(1)
+    .max(5),
+});
+export type DeferredSubmit = z.infer<typeof deferredSubmitSchema>;
+
 // --- Steps (D15) --------------------------------------------------------------------------------
 
 const checkResultSchema = z.strictObject({

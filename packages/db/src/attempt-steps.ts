@@ -5,6 +5,7 @@
 // Used through the system scope (`forSystem(...).attempts`), so every query is org-scoped.
 import {
   LIMITS,
+  deferredSubmitSchema,
   refusedCallSchema,
   stepRequestSchema,
   submissionSchema,
@@ -95,6 +96,8 @@ const turnSchema = z.union([
     policyChecks: policyChecksSchema.optional(),
     /** Edits of the same answer refused by their path before they reached the runner (P5.7). */
     refused: z.array(refusedCallSchema).max(LIMITS.toolCallsPerStep).optional(),
+    /** A submit_fix held back for its checks, which this turn's calls run instead (P5.7). */
+    deferred: deferredSubmitSchema.optional(),
   }),
   z.strictObject({
     done: z.enum(["submit", "gave_up", "stopped"]),
@@ -548,6 +551,7 @@ export function attemptSteps(db: Db, orgId: string, actor: Actor) {
             // After the calls that run: the model's context answers them first (agent-core).
             for (const refused of turn.refused ?? [])
               events.push({ type: "INFO", payload: refused });
+            if (turn.deferred !== undefined) events.push({ type: "INFO", payload: turn.deferred });
             data = { status: "READY", toolCalls: turn.toolCalls };
           } else {
             ending = { outcome: turn.done, reason: turn.reason };

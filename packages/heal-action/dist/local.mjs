@@ -20028,6 +20028,10 @@ var refusedCallSchema = external_exports.strictObject({
   ruleId: external_exports.string().min(1).max(100),
   message: external_exports.string().min(1).max(1e3)
 });
+var deferredSubmitSchema = external_exports.strictObject({
+  kind: external_exports.literal("submit_deferred"),
+  checks: external_exports.array(external_exports.enum(["install", "build", "lint", "typecheck", "test"])).min(1).max(5)
+});
 var checkResultSchema = external_exports.strictObject({
   name: checkNameSchema,
   /** null when the command was killed (timeout) or isn't configured. */

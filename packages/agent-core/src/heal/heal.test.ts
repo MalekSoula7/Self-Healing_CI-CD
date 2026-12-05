@@ -542,6 +542,46 @@ describe("buildHealMessages", () => {
       expect(JSON.stringify(messages[2]?.tool_calls)).not.toContain("</policy_feedback>");
     });
 
+    it("answers a submit held back for its checks, before the checks' results", () => {
+      const messages = build([
+        START,
+        MODEL(1),
+        event("TOOL_CALL", 1, { callId: "c1", tool: "run_check", name: "typecheck" }),
+        event("TOOL_CALL", 1, { callId: "c2", tool: "run_check", name: "test" }),
+        event("INFO", 1, { kind: "submit_deferred", checks: ["typecheck", "test"] }),
+        event("TOOL_RESULT", 2, { callId: "c1", ok: true, output: "ok" }),
+        event("TOOL_RESULT", 2, { callId: "c2", ok: false, output: "1 failed" }),
+      ]);
+
+      expect(messages[2]?.tool_calls?.map((call) => call.function.name)).toEqual([
+        "submit_fix",
+        "run_check",
+        "run_check",
+      ]);
+      expect(messages[3]).toEqual({
+        role: "tool",
+        tool_name: "submit_fix",
+        content:
+          '<tool_output ok="false">\nNot accepted yet.\n</tool_output>\n<policy_feedback>\nPipeHeal hasn\'t seen the typecheck and test checks pass since your last edit, so it ran them for you: the results follow. If they all pass, call submit_fix again; otherwise fix what they show.\n</policy_feedback>',
+      });
+      expect(messages.slice(4).map((message) => message.tool_name)).toEqual([
+        "run_check",
+        "run_check",
+      ]);
+    });
+
+    it("words a single held-back check in the singular", () => {
+      const messages = build([
+        START,
+        MODEL(1),
+        event("INFO", 1, { kind: "submit_deferred", checks: ["test"] }),
+      ]);
+
+      expect(messages[3]?.content).toContain(
+        "the test check pass since your last edit, so it ran it for you: the results follow. If it passes, call submit_fix again; otherwise fix what it shows.",
+      );
+    });
+
     it("leaves out an INFO event that isn't a refusal it can read", () => {
       const messages = build([
         START,
@@ -715,6 +755,16 @@ describe("stopReason", () => {
     // The cumulative diff repeats an old violation with every later edit: it counts once.
     const same = check(2, "tests.mode", "a.ts");
     expect(stopReason({ history: [same, same, same], limits, startedAt, now })).toBeNull();
+  });
+
+  it("leaves held-back submits to the heal runner, which caps them when the model submits", () => {
+    const deferral = (stepSeq: number) =>
+      event("INFO", stepSeq, { kind: "submit_deferred", checks: ["test"] });
+
+    // The third deferral's checks still reach the model (P5.7 review L1).
+    expect(
+      stopReason({ history: [deferral(1), deferral(3), deferral(5)], limits, startedAt, now }),
+    ).toBeNull();
   });
 
   it("stops after 3 edits refused before they ran, the same one repeated included (P5.7)", () => {

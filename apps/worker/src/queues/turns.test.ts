@@ -78,6 +78,21 @@ describe("processTurnJob", () => {
     expect(turn).toMatchObject({ model: MODEL });
   });
 
+  it("passes on a submit held back for its checks, with the check calls", async () => {
+    const deferred = { kind: "submit_deferred" as const, checks: ["test" as const] };
+    const { completed, run } = setup({
+      toolCalls: [{ tool: "run_check", name: "test" }],
+      model: MODEL,
+      deferred,
+    });
+
+    await run();
+
+    expect(completed).toMatchObject([
+      { toolCalls: [{ tool: "run_check", name: "test" }], deferred },
+    ]);
+  });
+
   it("passes on the edits refused before they ran, with the calls that run (P5.7)", async () => {
     const refused = {
       kind: "refused" as const,
