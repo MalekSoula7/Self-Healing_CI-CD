@@ -946,7 +946,7 @@ Raised in the 2026-09-27 alignment, to decide in the phase named:
   - Consider protecting `.gitattributes` and `.gitignore` from the agent's edits in the policy: they can blind the per-edit diff (review L3).
 - **From P4.4 and its security review:**
   - Confirm once against a real Ollama whether a literal `<|im_start|>` in message content is tokenized as the special token (review H1). The client breaks these markers up either way, so this only tells us how much the defence matters.
-  - The wall clock is checked before each turn, not during one. Up to two model calls of up to 180 s, plus waiting behind other attempts on the one GPU, can run past it. Pass the remaining time as the call's timeout (review L5).
+  - Done 2026-12-05: a heal call's time limit is 300 s (`HEAL_CALL_TIMEOUT_MS`), never more than what is left of the attempt's wall clock (review L5). The client's 180 s default still applies to triage and the judge. Still open: waiting behind other attempts on the one GPU happens before a call starts, so it isn't bounded by that limit.
   - An edit result whose diff can't be read gets no policy feedback and leaves no record. Write an INFO event so its absence shows in the timeline (review L7).
   - Up to 16 diffs of 64k characters are parsed per turn in the gateway's process. That is bounded and covered by a speed test; move it to a worker thread if it shows up in latency (review L8).
   - The PR body (P5) will quote the model's root cause and changes: treat them as untrusted there too (no @mentions, HTML or images).

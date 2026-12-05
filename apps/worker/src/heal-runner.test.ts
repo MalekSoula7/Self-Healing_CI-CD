@@ -5,7 +5,13 @@ import type { AgentEvent } from "@pipeheal/db";
 import { effectivePolicy } from "@pipeheal/policy";
 import { createLogger } from "@pipeheal/shared/logger";
 import { describe, expect, it } from "vitest";
-import { HEAL_CONTEXT_TOKENS, checkEdits, healTurnRunner, type HealInputs } from "./heal-runner";
+import {
+  HEAL_CALL_TIMEOUT_MS,
+  HEAL_CONTEXT_TOKENS,
+  checkEdits,
+  healTurnRunner,
+  type HealInputs,
+} from "./heal-runner";
 import type { OllamaChatRequest, OllamaChatResponse, OllamaClient } from "./ollama";
 
 const logger = createLogger({ level: "silent", service: "test" });
@@ -151,6 +157,8 @@ describe("healTurnRunner", () => {
     const [request] = requests;
     expect(request?.options).toMatchObject({ num_ctx: HEAL_CONTEXT_TOKENS });
     expect(request?.think).toBe(true);
+    // 20 minutes of the 25-minute wall clock are left: the heal call's own limit applies.
+    expect(request?.timeoutMs).toBe(HEAL_CALL_TIMEOUT_MS);
     expect(request?.tools?.length).toBe(8);
     expect(request?.messages[0]?.content).toContain("[INV-GITHUB-DIR]");
     expect(request?.messages[1]?.content).toContain("<ci_log");
@@ -479,6 +487,19 @@ describe("healTurnRunner", () => {
       reason: "the conversation no longer fits the context",
     });
     expect(requests).toEqual([]);
+  });
+
+  it("gives a heal call no more time than the attempt's wall clock has left", async () => {
+    // Started 24 minutes before NOW: 1 minute of the 25-minute wall clock is left.
+    const late = new Date(NOW.getTime() - 24 * 60_000);
+    const { requests, next } = setup(
+      [answer({ tool_calls: [call("list_files", { path: "." })] })],
+      { brief: BRIEF, policy, trustedPolicy: policy, startedAt: late },
+    );
+
+    await next([START]);
+
+    expect(requests[0]?.timeoutMs).toBe(60_000);
   });
 
   it("keeps the first call's tokens when the nudged call fails", async () => {

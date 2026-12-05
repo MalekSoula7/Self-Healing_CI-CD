@@ -1532,3 +1532,12 @@ P3.4 lands in three commits: (1) foundation, invariants, paths and size; (2) tes
   - **Per scenario:** flaky 2→3/3, logic-bug 1→2/3, missing-dependency 2→3/3, missing-import 2→3/3, type-error 1→0/3. lint, trap-test and missing-secret were unchanged at 3/3.
   - **Missing-import:** runs held back an early submit once each, ran the checks, and went through. This is the case the change targets.
   - **Elsewhere:** the type-error, logic-bug and missing-dependency differences involved no held-back submit, so they are run-to-run variance. Type-error remains the hard scenario: 1 of 6 runs across both evals.
+
+## 2026-12-05 · Heal calls get their own time limit
+
+- **Why:** every model call shared the client's 180 s timeout. A full heal answer is about 150 s at the 3060's ~27 tokens/s, plus reading a long prompt. In the baseline, a timed-out first call ended a logic-bug run ("the model turn failed").
+- **Changed:**
+  - The Ollama client takes a per-call `timeoutMs` (never sent to Ollama).
+  - Heal calls use 300 s (`HEAL_CALL_TIMEOUT_MS`), capped by what is left of the attempt's wall clock. This closes SPEC §15's review L5.
+  - Triage and the judge keep 180 s.
+- **Gate:** typecheck, lint, format, full suite. Measured against the baseline next.

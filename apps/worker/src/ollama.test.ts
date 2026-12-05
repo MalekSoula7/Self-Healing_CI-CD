@@ -152,6 +152,26 @@ describe("ollamaClient", () => {
     );
   });
 
+  it("takes a call's own timeout over the client's, and never sends it to Ollama", async () => {
+    const bodies: unknown[] = [];
+    mockServer.use(
+      http.post(`${OLLAMA}/api/chat`, async ({ request: sent }) => {
+        bodies.push(await sent.json());
+        await delay(300);
+        return HttpResponse.json(chat("slow but in time"));
+      }),
+    );
+    const client = ollamaClient({ baseUrl: OLLAMA, timeoutMs: 50 });
+
+    await expect(client.chat({ ...request, timeoutMs: 2_000 })).resolves.toMatchObject({
+      message: { content: "slow but in time" },
+    });
+    await expect(client.chat({ ...request, timeoutMs: 50 })).rejects.toThrow(
+      /didn't answer in time/,
+    );
+    expect(bodies[0]).not.toHaveProperty("timeoutMs");
+  });
+
   it("tells whether a model is pulled", async () => {
     mockServer.use(
       http.post(`${OLLAMA}/api/show`, async ({ request: show }) => {

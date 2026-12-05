@@ -40,6 +40,12 @@ import type { ModelCallSummary, PolicyCheck, TurnResult, TurnRunner } from "./qu
 /** HEAL_MODEL's context window (D17), and the room kept for its answer and thinking. */
 export const HEAL_CONTEXT_TOKENS = 16_384;
 export const HEAL_ANSWER_TOKENS = 4_096;
+/**
+ * One heal call's time limit: a full answer (about 150 s at the 3060's ~27 tokens/s) plus reading
+ * a long prompt fits, where the client's 180 s default didn't always (P5.7 eval). Never more than
+ * what is left of the attempt's wall clock (SPEC §15, P4.4 review L5).
+ */
+export const HEAL_CALL_TIMEOUT_MS = 300_000;
 const EDIT_TOOLS = new Set(["apply_edit", "write_file"]);
 const NUDGE =
   "Answer by calling exactly one of the tools: a next step, submit_fix when the fix is verified, or give_up with a diagnosis.";
@@ -252,6 +258,12 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
       // One nudge when the model answers without a usable call, then the loop stops. An answer
       // cut off at the cap was spent thinking (P5.7: qwen3 thought for all 4,096 tokens): the
       // nudge then says so. Thinking stays on (see CUT_OFF_NUDGE).
+      // At least a second: a turn only starts while the wall clock has time left (stopReason).
+      const callTimeout = () => {
+        const left =
+          startedAt.getTime() + policy.limits.maxWallClockMinutes * 60_000 - now().getTime();
+        return Math.max(1_000, Math.min(HEAL_CALL_TIMEOUT_MS, left));
+      };
       for (let attempt = 1; attempt <= 2; attempt++) {
         let response: OllamaChatResponse;
         try {
@@ -265,6 +277,7 @@ export function healTurnRunner(deps: HealRunnerDeps): TurnRunner {
               num_predict: HEAL_ANSWER_TOKENS,
               temperature: 0.2,
             },
+            timeoutMs: callTimeout(),
           });
         } catch (error) {
           // The first call's tokens still count against the cap (review L4).

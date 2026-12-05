@@ -24,6 +24,8 @@ export interface OllamaChatRequest {
   /** Reasoning models (qwen3) think first unless told not to. */
   think?: boolean;
   options?: { num_ctx?: number; num_predict?: number; temperature?: number };
+  /** This call's time limit, over the client's own; PipeHeal's, never sent to Ollama. */
+  timeoutMs?: number;
 }
 
 const chatResponseSchema = z.object({
@@ -75,13 +77,13 @@ export function ollamaClient(options: OllamaClientOptions): OllamaClient {
   const timeoutMs = options.timeoutMs ?? 180_000;
   const url = (path: string) => new URL(path, options.baseUrl).toString();
 
-  async function post(path: string, body: object): Promise<Response> {
+  async function post(path: string, body: object, limitMs = timeoutMs): Promise<Response> {
     try {
       return await fetch(url(path), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(limitMs),
       });
     } catch (error) {
       const timedOut = error instanceof Error && error.name === "TimeoutError";
@@ -112,7 +114,8 @@ export function ollamaClient(options: OllamaClientOptions): OllamaClient {
             ? message
             : { ...message, content: neutralizeChatTokens(message.content) },
         );
-        const response = await post("/api/chat", { ...request, messages, stream: false });
+        const { timeoutMs: limitMs, ...body } = request;
+        const response = await post("/api/chat", { ...body, messages, stream: false }, limitMs);
         if (!response.ok) throw await errorOf(response);
         const parsed = chatResponseSchema.safeParse(await response.json().catch(() => null));
         if (!parsed.success) throw new OllamaError(response.status, "unexpected response");
