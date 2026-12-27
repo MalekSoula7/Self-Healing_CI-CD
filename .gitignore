@@ -1,12 +1,18 @@
 node_modules/
 dist/
+# The action is used straight from the repository (D19): its bundle is committed.
+!packages/heal-action/dist/
 .next/
 .turbo/
 coverage/
 playwright-report/
 test-results/
+# Per-run eval reports; the baseline (evals/baseline.json) is committed
+evals/results/
 *.tsbuildinfo
 next-env.d.ts
+# Prisma Client, regenerated on install and by `pnpm db:generate` / `pnpm db:migrate`
+packages/db/src/generated/
 
 .env
 .env.*
